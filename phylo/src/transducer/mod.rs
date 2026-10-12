@@ -21,6 +21,8 @@ use std::fmt::Display;
 
 use crate::likelihood::ParamRange;
 
+mod cost;
+pub use cost::*;
 mod dp;
 pub use dp::{ln_path_score, logsumexp, Accum};
 mod machine;
