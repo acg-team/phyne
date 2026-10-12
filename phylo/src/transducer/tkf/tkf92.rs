@@ -269,6 +269,8 @@ fn u(lambda: f64, mu: f64, time: f64) -> f64 {
 #[cfg(test)]
 #[cfg_attr(coverage, coverage(off))]
 mod private_tests {
+    use rstest::rstest;
+
     use approx::assert_relative_eq;
 
     use super::*;
@@ -391,8 +393,10 @@ mod private_tests {
         }
     }
 
-    #[test]
-    fn compare_single_column_cases() {
+    /// Computes `normal - variable` for the 2-leaf cherry tree `(A:1.0,B:1.0)R`,
+    /// where `normal` is the integrated [`TKF92IndelCostBuilder`] cost and `variable`
+    /// is the per-edge [`TKF92Transducer`] cost.
+    fn tkf92_normal_minus_variable(r: &[u8], a: &[u8], b: &[u8]) -> f64 {
         use crate::alignment::{AncestralAlignment, Sequences, MASA};
         use crate::likelihood::ModelSearchCost;
         use crate::phylo_info::PhyloInfo;
@@ -400,47 +404,9 @@ mod private_tests {
         use crate::transducer::TransducerIndelCostBuilder;
         use crate::{record_wo_desc as record, tree};
 
-        let cases: [(&str, &[u8], &[u8], &[u8]); 3] = [
-            ("homolog", b"A", b"A", b"A"),
-            ("deletion_in_B", b"A", b"A", b"-"),
-            ("insertion_in_A", b"-", b"A", b"-"),
-        ];
-        for (_name, r, a, b) in cases {
-            let tree = tree!("(A:1.0,B:1.0)R;");
-            let seqs =
-                Sequences::new_unchecked(vec![record!("R", r), record!("A", a), record!("B", b)]);
-            let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
-            let phylo = PhyloInfo { msa, tree };
-            let params = [1.0, 1.1, 0.5];
-            let normal = TKF92IndelCostBuilder::new(&params, phylo.clone())
-                .build()
-                .unwrap();
-            let variable =
-                TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
-            let variable = variable.logl();
-            let normal = ModelSearchCost::cost(&normal);
-            assert_relative_eq!(variable, normal, epsilon = 1e-8);
-        }
-    }
-
-    #[test]
-    fn compare_three_column_dollo_consistent() {
-        use crate::alignment::{AncestralAlignment, Sequences, MASA};
-        use crate::likelihood::ModelSearchCost;
-        use crate::phylo_info::PhyloInfo;
-        use crate::tkf_model::TKF92IndelCostBuilder;
-        use crate::transducer::TransducerIndelCostBuilder;
-        use crate::{record_wo_desc as record, tree};
-
-        // Root `-#-`, leaf A `-##`, leaf B `##-`. Every block is a single column,
-        // and no column has an insertion on more than one edge (Dollo's principle
-        // of at most one insertion event per column is respected).
         let tree = tree!("(A:1.0,B:1.0)R;");
-        let seqs = Sequences::new_unchecked(vec![
-            record!("R", b"-A-"),
-            record!("A", b"-AA"),
-            record!("B", b"AA-"),
-        ]);
+        let seqs =
+            Sequences::new_unchecked(vec![record!("R", r), record!("A", a), record!("B", b)]);
         let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
         let phylo = PhyloInfo { msa, tree };
         let params = [1.0, 1.1, 0.5];
@@ -449,13 +415,25 @@ mod private_tests {
             .unwrap();
         let variable =
             TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
+        ModelSearchCost::cost(&normal) - variable.logl()
+    }
 
-        let variable = variable.logl();
-        let normal = ModelSearchCost::cost(&normal);
-        println!(
-            "{variable:>12.8} vs {normal:>12.8} (diff {})",
-            normal - variable
-        );
-        assert_relative_eq!(variable, normal, epsilon = 1e-8);
+    /// The per-edge [`TKF92Transducer`] cost agrees with the integrated
+    /// [`TKF92IndelCostBuilder`] cost for single-column-fragment cherry MSAs in
+    /// which no column has insertions on more than one edge (Dollo-consistent).
+    #[rstest]
+    #[case::homolog(b"A", b"A", b"A")]
+    #[case::deletion_in_b(b"A", b"A", b"-")]
+    #[case::insertion_in_a(b"-", b"A", b"-")]
+    // Root `-#-`, leaf A `-##`, leaf B `##-`.
+    #[case::three_column(b"-A-", b"-AA", b"AA-")]
+    // Root `-#-#`, leaf A `-##-`, leaf B `##--`.
+    #[case::four_column_cherry(b"-A-A", b"-AA-", b"AA--")]
+    // Root `-#-#-#`, leaf A `-##--#`, leaf B `##--#-`.
+    #[case::six_column_cherry(b"-A-A-A", b"-AA--A", b"AA--A-")]
+    fn agrees_with_integrated_tkf92(#[case] r: &[u8], #[case] a: &[u8], #[case] b: &[u8]) {
+        let diff = tkf92_normal_minus_variable(r, a, b);
+        println!("diff {diff}");
+        assert_relative_eq!(diff, 0.0, epsilon = 1e-8);
     }
 }
