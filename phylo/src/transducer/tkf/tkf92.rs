@@ -396,7 +396,7 @@ mod private_tests {
     /// Computes `normal - variable` for the 2-leaf cherry tree `(A:1.0,B:1.0)R`,
     /// where `normal` is the integrated [`TKF92IndelCostBuilder`] cost and `variable`
     /// is the per-edge [`TKF92Transducer`] cost.
-    fn tkf92_normal_minus_variable(r: &[u8], a: &[u8], b: &[u8]) -> f64 {
+    fn tkf92_normal_minus_variable_cherry(r: &[u8], a: &[u8], b: &[u8]) -> f64 {
         use crate::alignment::{AncestralAlignment, Sequences, MASA};
         use crate::likelihood::ModelSearchCost;
         use crate::phylo_info::PhyloInfo;
@@ -425,14 +425,65 @@ mod private_tests {
     #[case::homolog(b"A", b"A", b"A")]
     #[case::deletion_in_b(b"A", b"A", b"-")]
     #[case::insertion_in_a(b"-", b"A", b"-")]
-    // Root `-#-`, leaf A `-##`, leaf B `##-`.
+    #[case::eta(b"A-", b"-A", b"A-")]
     #[case::three_column(b"-A-", b"-AA", b"AA-")]
-    // Root `-#-#`, leaf A `-##-`, leaf B `##--`.
     #[case::four_column_cherry(b"-A-A", b"-AA-", b"AA--")]
-    // Root `-#-#-#`, leaf A `-##--#`, leaf B `##--#-`.
     #[case::six_column_cherry(b"-A-A-A", b"-AA--A", b"AA--A-")]
+    #[case::double_in_one(b"--A", b"AA-", b"--A")]
+    #[case::triple_in_one(b"--A", b"AAA", b"--A")]
+    // #[case::triple_double(b"AAA", b"A--", b"-AA")] does not work since the root seq prior is fragmented
+    // freely
     fn agrees_with_integrated_tkf92(#[case] r: &[u8], #[case] a: &[u8], #[case] b: &[u8]) {
-        let diff = tkf92_normal_minus_variable(r, a, b);
+        let diff = tkf92_normal_minus_variable_cherry(r, a, b);
+        println!("diff {diff}");
+        assert_relative_eq!(diff, 0.0, epsilon = 1e-8);
+    }
+
+    /// Same as [`tkf92_normal_minus_variable_cherry`] but for the three-leaf tree
+    /// `((A:1.0,B:2.0)I:0.3,C:1.5)R:0.4;`, where `A`, `B` and the internal node
+    /// `I` all carry the sequence previously used for `A`, and `C` the one used
+    /// for `B`.
+    fn tkf92_normal_minus_variable_three_leaves(r: &[u8], a: &[u8], b: &[u8]) -> f64 {
+        use crate::alignment::{AncestralAlignment, Sequences, MASA};
+        use crate::likelihood::ModelSearchCost;
+        use crate::phylo_info::PhyloInfo;
+        use crate::tkf_model::TKF92IndelCostBuilder;
+        use crate::transducer::TransducerIndelCostBuilder;
+        use crate::{record_wo_desc as record, tree};
+
+        let tree = tree!("((A:1.0,B:2.0)I:0.3,C:1.5)R:0.4;");
+        let seqs = Sequences::new_unchecked(vec![
+            record!("R", r),
+            record!("I", a),
+            record!("A", a),
+            record!("B", a),
+            record!("C", b),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        let phylo = PhyloInfo { msa, tree };
+        let params = [1.0, 1.1, 0.5];
+        let normal = TKF92IndelCostBuilder::new(&params, phylo.clone())
+            .build()
+            .unwrap();
+        let variable =
+            TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
+        ModelSearchCost::cost(&normal) - variable.logl()
+    }
+
+    /// Same as [`agrees_with_integrated_tkf92`] but on the three-leaf tree
+    /// `((A:1.0,B:2.0)I:0.3,C:1.5)R:0.4;`, reusing the cherry sequences on
+    /// `A`, `B`, `I` (cherry `A`) and `C` (cherry `B`).
+    #[rstest]
+    #[case::homolog(b"A", b"A", b"A")]
+    #[case::deletion_in_b(b"A", b"A", b"-")]
+    #[case::insertion_in_a(b"-", b"A", b"-")]
+    #[case::eta(b"A-", b"-A", b"A-")]
+    fn agrees_with_integrated_tkf92_three_leaves(
+        #[case] r: &[u8],
+        #[case] a: &[u8],
+        #[case] b: &[u8],
+    ) {
+        let diff = tkf92_normal_minus_variable_three_leaves(r, a, b);
         println!("diff {diff}");
         assert_relative_eq!(diff, 0.0, epsilon = 1e-8);
     }
