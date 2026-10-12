@@ -92,10 +92,16 @@ impl TransducerModel for TKF92Transducer {
         // states: 0 = Match, 1 = Insert, 2 = Delete
         let factors = [ln_h1, ln_insertion, ln_n0];
         let class = vec![PairState::Match, PairState::Insert, PairState::Delete];
+        // The geometric fragment factor `r` is carried only by the Insert state:
+        // inserted fragments are new (so their length factor is emitted by this
+        // edge), whereas Match/Delete columns belong to fragments inherited from
+        // the parent, whose length factor is already accounted for in the root /
+        // ancestor prior.
+        let fragment_factor = |state: usize| if state == 1 { ln_r } else { 0.0 };
         let ln_start = vec![
-            ln_immortal_link + ln_r + factors[0],
-            ln_immortal_link + ln_r + factors[1],
-            ln_immortal_link + ln_r + factors[2],
+            ln_immortal_link + fragment_factor(0) + factors[0],
+            ln_immortal_link + fragment_factor(1) + factors[1],
+            ln_immortal_link + fragment_factor(2) + factors[2],
         ];
         let ln_end = vec![0.0; 3];
         let ln_start_to_end = ln_immortal_link;
@@ -105,11 +111,12 @@ impl TransducerModel for TKF92Transducer {
             ln_start,
             ln_end,
             |src, dest| {
-                let base = if src == dest {
-                    ln_r + factors[src].exp().ln_1p()
+                let emission = if src == dest {
+                    factors[src].exp().ln_1p()
                 } else {
-                    ln_r + factors[dest]
+                    factors[dest]
                 };
+                let base = fragment_factor(dest) + emission;
                 // insertion immediately following a deletion
                 if src == 2 && dest == 1 {
                     base + ln_eta
@@ -121,20 +128,23 @@ impl TransducerModel for TKF92Transducer {
         )
     }
 
-    fn ln_root_prior(&self, root_len: usize) -> f64 {
-        // TKF92 root length distribution: the number of fragments is geometric
-        // (parameter `1 - lambda/mu`), each fragment has a geometric length
-        // (parameter `1 - r`), and the root contains at least one fragment.
-        // Marginalising out the number of fragments gives a geometric
-        // distribution on the length m >= 1:
-        //     P(l = m) = p * (1 - p)^(m - 1),   p = (1 - lambda/mu) * (1 - r).
+    fn ln_root_prior(&self, root_fragments: &[usize]) -> f64 {
+        // Fragment-aware TKF92 root prior. The number of root fragments is
+        // geometric (parameter `1 - q`, `q = lambda/mu`), and each fragment of
+        // length `L` has geometric length probability `(1 - r) r^(L-1)`:
+        //     P(root) = (1 - q) * prod_fragments [ q * (1 - r) * r^(L_f - 1) ].
         // An empty root corresponds to the immortal link not spawning a fragment,
-        // which has probability `1 - lambda/mu`.
-        if root_len == 0 {
-            return (1.0 - self.lambda() / self.mu()).ln();
+        // which has probability `1 - q`.
+        let q = self.lambda() / self.mu();
+        if root_fragments.is_empty() {
+            return (1.0 - q).ln();
         }
-        let p = (1.0 - self.lambda() / self.mu()) * (1.0 - self.r());
-        p.ln() + (root_len as f64 - 1.0) * (1.0 - p).ln()
+        let ln_one_minus_r = (1.0 - self.r()).ln();
+        let mut logl = (1.0 - q).ln();
+        for &length in root_fragments {
+            logl += q.ln() + ln_one_minus_r + (length as f64 - 1.0) * self.ln_r;
+        }
+        logl
     }
 
     fn params(&self) -> &[f64] {
@@ -311,10 +321,16 @@ mod private_tests {
         assert!(ln_immortal < 0.0);
         // The empty pairwise alignment contributes exactly the immortal-link term.
         assert_relative_eq!(machine.ln_start_to_end(), ln_immortal, epsilon = 1e-12);
-        // Every start includes the immortal-link term once.
-        let expected_match =
-            ln_immortal + model.ln_r + ln_h1(model.lambda(), model.mu(), ln_beta, time);
-        assert_relative_eq!(machine.ln_start(0), expected_match, epsilon = 1e-12);
+        // Every start includes the immortal-link term once; only the Insert start
+        // carries the geometric fragment factor `r`.
+        let h1 = ln_h1(model.lambda(), model.mu(), ln_beta, time);
+        let ins = model.lambda().ln() + ln_beta + model.ln_one_minus_r_over_r;
+        assert_relative_eq!(machine.ln_start(0), ln_immortal + h1, epsilon = 1e-12);
+        assert_relative_eq!(
+            machine.ln_start(1),
+            ln_immortal + model.ln_r + ins,
+            epsilon = 1e-12
+        );
     }
 
     fn binomial(n: usize, k: usize) -> f64 {
@@ -326,7 +342,37 @@ mod private_tests {
     }
 
     #[test]
-    fn root_length_prior_matches_fragment_mixture() {
+    fn root_prior_is_fragment_aware() {
+        let model = TKF92Transducer::new(&[1.0, 1.1, 0.5]);
+        let q = model.lambda() / model.mu();
+        let r = model.r();
+        // Empty root: immortal link spawns no fragment.
+        assert_relative_eq!(model.ln_root_prior(&[]).exp(), 1.0 - q, epsilon = 1e-12);
+        // `m` single-column fragments: P = (1-q) * (q * (1-r))^m.
+        for m in 1..8usize {
+            let fragments = vec![1; m];
+            let expected = (1.0 - q) * (q * (1.0 - r)).powi(m as i32);
+            assert_relative_eq!(
+                model.ln_root_prior(&fragments).exp(),
+                expected,
+                epsilon = 1e-12
+            );
+            // A single fragment of length m contributes the length factor (1-r) r^{m-1}.
+            let one_fragment = vec![m];
+            let expected_one = (1.0 - q) * q * (1.0 - r) * r.powi((m - 1) as i32);
+            assert_relative_eq!(
+                model.ln_root_prior(&one_fragment).exp(),
+                expected_one,
+                epsilon = 1e-12
+            );
+        }
+    }
+
+    #[test]
+    fn marginal_length_distribution_matches_fragment_mixture() {
+        // Pure cancellation check of the marginal identity used to derive the
+        // equilibrium root length distribution:
+        //   sum_n (1-q) q^n C(m-1,n-1)(1-r)^n r^{m-n} = q p (1-p)^(m-1).
         let model = TKF92Transducer::new(&[1.0, 1.1, 0.5]);
         let q = model.lambda() / model.mu();
         let r = model.r();
@@ -335,19 +381,81 @@ mod private_tests {
             let mut mixture = 0.0;
             for n in 1..=m {
                 mixture += (1.0 - q)
-                    * q.powi((n - 1) as i32)
+                    * q.powi(n as i32)
                     * binomial(m - 1, n - 1)
                     * (1.0 - r).powi(n as i32)
                     * r.powi((m - n) as i32);
             }
-            let closed = p * (1.0 - p).powi((m - 1) as i32);
+            let closed = q * p * (1.0 - p).powi((m - 1) as i32);
             assert_relative_eq!(mixture, closed, epsilon = 1e-12);
-            assert_relative_eq!(model.ln_root_prior(m).exp(), closed, epsilon = 1e-12);
         }
-        assert_relative_eq!(
-            model.ln_root_prior(0),
-            (1.0 - model.lambda() / model.mu()).ln(),
-            epsilon = 1e-12
+    }
+
+    #[test]
+    fn compare_single_column_cases() {
+        use crate::alignment::{AncestralAlignment, Sequences, MASA};
+        use crate::likelihood::ModelSearchCost;
+        use crate::phylo_info::PhyloInfo;
+        use crate::tkf_model::TKF92FixedIndelCostBuilder;
+        use crate::transducer::TransducerIndelCostBuilder;
+        use crate::{record_wo_desc as record, tree};
+
+        let cases: [(&str, &[u8], &[u8], &[u8]); 3] = [
+            ("homolog", b"A", b"A", b"A"),
+            ("deletion_in_B", b"A", b"A", b"-"),
+            ("insertion_in_A", b"-", b"A", b"-"),
+        ];
+        for (name, r, a, b) in cases {
+            let tree = tree!("(A:1.0,B:1.0)R;");
+            let seqs =
+                Sequences::new_unchecked(vec![record!("R", r), record!("A", a), record!("B", b)]);
+            let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+            let phylo = PhyloInfo { msa, tree };
+            let params = [1.0, 1.1, 0.5];
+            let fixed = TKF92FixedIndelCostBuilder::new(&params, vec![1], phylo.clone())
+                .build()
+                .unwrap();
+            let variable =
+                TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
+            let variable = variable.logl();
+            let fixed = ModelSearchCost::cost(&fixed);
+            assert_relative_eq!(variable, fixed, epsilon = 1e-8);
+        }
+    }
+
+    #[test]
+    fn compare_three_column_dollo_consistent() {
+        use crate::alignment::{AncestralAlignment, Sequences, MASA};
+        use crate::likelihood::ModelSearchCost;
+        use crate::phylo_info::PhyloInfo;
+        use crate::tkf_model::TKF92FixedIndelCostBuilder;
+        use crate::transducer::TransducerIndelCostBuilder;
+        use crate::{record_wo_desc as record, tree};
+
+        // Root `-#-`, leaf A `-##`, leaf B `##-`. Every block is a single column,
+        // and no column has an insertion on more than one edge (Dollo's principle
+        // of at most one insertion event per column is respected).
+        let tree = tree!("(A:1.0,B:1.0)R;");
+        let seqs = Sequences::new_unchecked(vec![
+            record!("R", b"-A-"),
+            record!("A", b"-AA"),
+            record!("B", b"AA-"),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        let phylo = PhyloInfo { msa, tree };
+        let params = [1.0, 1.1, 0.5];
+        let fixed = TKF92FixedIndelCostBuilder::new(&params, vec![1, 2, 3], phylo.clone())
+            .build()
+            .unwrap();
+        let variable =
+            TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
+
+        let variable = variable.logl();
+        let fixed = ModelSearchCost::cost(&fixed);
+        println!(
+            "{variable:>12.8} vs {fixed:>12.8} (diff {})",
+            fixed - variable
         );
+        assert_relative_eq!(variable, fixed, epsilon = 1e-8);
     }
 }

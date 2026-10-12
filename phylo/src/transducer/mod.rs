@@ -47,10 +47,12 @@ pub trait TransducerModel: Clone + Display {
     /// machine can be cached per edge.
     fn machine(&self, time: f64) -> PairMachine;
 
-    /// Log prior of the root sequence. Only the length is passed, since the
-    /// transducer is content-independent (indel-only) and substitutions are scored
-    /// separately.
-    fn ln_root_prior(&self, root_len: usize) -> f64;
+    /// Log prior of the root sequence, expressed as a function of the lengths of
+    /// the root's fragments (the observed/fixed fragmentation of the root). The
+    /// sum of `root_fragments` is the root sequence length; an empty slice means
+    /// an empty root. The transducer is content-independent (indel-only), and
+    /// substitutions are scored separately.
+    fn ln_root_prior(&self, root_fragments: &[usize]) -> f64;
 
     /// The model parameters, in the order used by the optimisers.
     fn params(&self) -> &[f64];
@@ -89,7 +91,7 @@ mod private_tests {
             )
         }
 
-        fn ln_root_prior(&self, _root_len: usize) -> f64 {
+        fn ln_root_prior(&self, _root_fragments: &[usize]) -> f64 {
             0.0
         }
 
@@ -117,7 +119,8 @@ mod private_tests {
             Accum::Forward,
         );
         assert!(score.is_finite());
-        assert_eq!(model.ln_root_prior(4), 0.0);
+        assert_eq!(model.ln_root_prior(&[]), 0.0);
+        assert_eq!(model.ln_root_prior(&[2, 2]), 0.0);
         assert_eq!(model.params(), &[1.0]);
     }
 }

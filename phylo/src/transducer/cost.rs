@@ -18,7 +18,7 @@ use fixedbitset::FixedBitSet;
 use lazy_static::lazy_static;
 use nalgebra::DVector;
 
-use crate::alignment::AncestralAlignment;
+use crate::alignment::{AncestralAlignment, Mapping};
 use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::FreqVector;
@@ -46,29 +46,43 @@ pub struct TransducerModelInfo {
     columns: Vec<Vec<PairState>>,
     /// Log conditional `P(child | parent)` of the edge above each node.
     ln_edge: Vec<f64>,
-    /// Log prior of the root sequence.
-    root_logl: f64,
+    /// Lengths of the root's fragments (from the root's character runs in the
+    /// observed alignment), passed to [`TransducerModel::ln_root_prior`].
+    root_fragments: Vec<usize>,
     /// Whether the cached temporary values for a node are up to date.
     valid: FixedBitSet,
 }
 
 impl TransducerModelInfo {
-    fn new<T: TransducerModel, AA: AncestralAlignment>(model: &T, phylo: &PhyloInfo<AA>) -> Self {
+    fn new<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>) -> Self {
         let n_nodes = phylo.tree.len();
-        let root_len = phylo
-            .msa
-            .ancestral_map(&phylo.tree.root)
-            .iter()
-            .filter(|position| position.is_some())
-            .count();
         TransducerModelInfo {
             machines: vec![None; n_nodes],
             columns: vec![Vec::new(); n_nodes],
             ln_edge: vec![0.0; n_nodes],
-            root_logl: model.ln_root_prior(root_len),
+            root_fragments: root_fragment_lengths(phylo.msa.ancestral_map(&phylo.tree.root)),
             valid: FixedBitSet::with_capacity(n_nodes),
         }
     }
+}
+
+/// Returns the lengths of the maximal runs of characters in `root_map`, i.e. the
+/// observed fragmentation of the root sequence.
+fn root_fragment_lengths(root_map: &Mapping) -> Vec<usize> {
+    let mut fragments = Vec::new();
+    let mut run = 0usize;
+    for position in root_map {
+        if position.is_some() {
+            run += 1;
+        } else if run > 0 {
+            fragments.push(run);
+            run = 0;
+        }
+    }
+    if run > 0 {
+        fragments.push(run);
+    }
+    fragments
 }
 
 /// Computes the ln likelihood of an [ancestral alignment](`AncestralAlignment`)
@@ -141,7 +155,8 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
             self.ensure_node(node);
         }
         let info = self.info.borrow();
-        info.root_logl + info.ln_edge.iter().sum::<f64>()
+        let root_logl = self.model.ln_root_prior(&info.root_fragments);
+        root_logl + info.ln_edge.iter().sum::<f64>()
     }
 }
 
@@ -237,7 +252,7 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCostBuilder<T, A
     }
 
     pub fn build(self) -> TransducerIndelCost<T, AA> {
-        let info = TransducerModelInfo::new(&self.model, &self.phylo);
+        let info = TransducerModelInfo::new(&self.phylo);
         TransducerIndelCost {
             model: self.model,
             phylo: self.phylo,
