@@ -396,7 +396,7 @@ mod private_tests {
         use crate::alignment::{AncestralAlignment, Sequences, MASA};
         use crate::likelihood::ModelSearchCost;
         use crate::phylo_info::PhyloInfo;
-        use crate::tkf_model::TKF92FixedIndelCostBuilder;
+        use crate::tkf_model::TKF92IndelCostBuilder;
         use crate::transducer::TransducerIndelCostBuilder;
         use crate::{record_wo_desc as record, tree};
 
@@ -405,21 +405,21 @@ mod private_tests {
             ("deletion_in_B", b"A", b"A", b"-"),
             ("insertion_in_A", b"-", b"A", b"-"),
         ];
-        for (name, r, a, b) in cases {
+        for (_name, r, a, b) in cases {
             let tree = tree!("(A:1.0,B:1.0)R;");
             let seqs =
                 Sequences::new_unchecked(vec![record!("R", r), record!("A", a), record!("B", b)]);
             let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
             let phylo = PhyloInfo { msa, tree };
             let params = [1.0, 1.1, 0.5];
-            let fixed = TKF92FixedIndelCostBuilder::new(&params, vec![1], phylo.clone())
+            let normal = TKF92IndelCostBuilder::new(&params, phylo.clone())
                 .build()
                 .unwrap();
             let variable =
                 TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
             let variable = variable.logl();
-            let fixed = ModelSearchCost::cost(&fixed);
-            assert_relative_eq!(variable, fixed, epsilon = 1e-8);
+            let normal = ModelSearchCost::cost(&normal);
+            assert_relative_eq!(variable, normal, epsilon = 1e-8);
         }
     }
 
@@ -428,7 +428,7 @@ mod private_tests {
         use crate::alignment::{AncestralAlignment, Sequences, MASA};
         use crate::likelihood::ModelSearchCost;
         use crate::phylo_info::PhyloInfo;
-        use crate::tkf_model::TKF92FixedIndelCostBuilder;
+        use crate::tkf_model::TKF92IndelCostBuilder;
         use crate::transducer::TransducerIndelCostBuilder;
         use crate::{record_wo_desc as record, tree};
 
@@ -444,18 +444,18 @@ mod private_tests {
         let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
         let phylo = PhyloInfo { msa, tree };
         let params = [1.0, 1.1, 0.5];
-        let fixed = TKF92FixedIndelCostBuilder::new(&params, vec![1, 2, 3], phylo.clone())
+        let normal = TKF92IndelCostBuilder::new(&params, phylo.clone())
             .build()
             .unwrap();
         let variable =
             TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
 
         let variable = variable.logl();
-        let fixed = ModelSearchCost::cost(&fixed);
+        let normal = ModelSearchCost::cost(&normal);
         println!(
-            "{variable:>12.8} vs {fixed:>12.8} (diff {})",
-            fixed - variable
+            "{variable:>12.8} vs {normal:>12.8} (diff {})",
+            normal - variable
         );
-        assert_relative_eq!(variable, fixed, epsilon = 1e-8);
+        assert_relative_eq!(variable, normal, epsilon = 1e-8);
     }
 }
