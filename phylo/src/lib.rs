@@ -21,6 +21,7 @@ pub mod pip_model;
 pub mod random;
 pub mod substitution_models;
 pub mod tkf_model;
+pub mod transducer;
 pub mod tree;
 
 pub(crate) mod macros;
