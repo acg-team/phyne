@@ -62,6 +62,20 @@ pub trait TransducerModel: Clone + Display {
 
     /// Returns the valid range for the parameter at `idx`, inclusive.
     fn param_range(&self, idx: usize) -> ParamRange;
+
+    /// Log-normalizer applied to each edge score given the *parent*'s fragment
+    /// lengths, so that `P(child | parent)` is properly conditioned. The edge
+    /// score becomes `ln P(child | parent) = path_score - edge_normalizer(...)`.
+    /// Defaults to no normalization.
+    ///
+    /// Models whose per-edge scoring re-counts the parent's fragment-length
+    /// factors (e.g. the BAli-Phy-style TKF transducer adds `(1-r) r^(L-1)` for
+    /// every inherited Match/Delete fragment) should subtract the same factors
+    /// here, since the parent sequence was already charged for them by its own
+    /// prior / ancestral edge.
+    fn edge_normalizer(&self, _parent_fragments: &[usize]) -> f64 {
+        0.0
+    }
 }
 
 #[cfg(test)]

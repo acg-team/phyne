@@ -18,7 +18,7 @@ use fixedbitset::FixedBitSet;
 use lazy_static::lazy_static;
 use nalgebra::DVector;
 
-use crate::alignment::{AncestralAlignment, Mapping};
+use crate::alignment::AncestralAlignment;
 use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::FreqVector;
@@ -60,19 +60,19 @@ impl TransducerModelInfo {
             machines: vec![None; n_nodes],
             columns: vec![Vec::new(); n_nodes],
             ln_edge: vec![0.0; n_nodes],
-            root_fragments: root_fragment_lengths(phylo.msa.ancestral_map(&phylo.tree.root)),
+            root_fragments: fragment_lengths(phylo, &phylo.tree.root),
             valid: FixedBitSet::with_capacity(n_nodes),
         }
     }
 }
 
-/// Returns the lengths of the maximal runs of characters in `root_map`, i.e. the
-/// observed fragmentation of the root sequence.
-fn root_fragment_lengths(root_map: &Mapping) -> Vec<usize> {
+/// Returns the lengths of the maximal runs of characters in `node`'s sequence,
+/// i.e. its observed fragmentation.
+fn fragment_lengths<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>, node: &NodeIdx) -> Vec<usize> {
     let mut fragments = Vec::new();
     let mut run = 0usize;
-    for position in root_map {
-        if position.is_some() {
+    for site in 0..phylo.msa.len() {
+        if has_char(phylo, node, site) {
             run += 1;
         } else if run > 0 {
             fragments.push(run);
@@ -139,7 +139,9 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
         let time = self.phylo.tree.node(node).blen;
         let machine = self.model.machine(time);
         let columns = pairwise_columns(&self.phylo, node, &parent);
-        let ln_edge = ln_path_score(&machine, &columns, Accum::Forward);
+        let parent_fragments = fragment_lengths(&self.phylo, &parent);
+        let ln_edge = ln_path_score(&machine, &columns, Accum::Forward)
+            - self.model.edge_normalizer(&parent_fragments);
 
         let mut info = self.info.borrow_mut();
         info.ln_edge[node_id] = ln_edge;
