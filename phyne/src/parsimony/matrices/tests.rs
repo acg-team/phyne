@@ -837,7 +837,6 @@ fn fill_matrix_diff_branch_models_2() {
         vec![inf, 9.1818125, 9.4881125, 5.3468],
     ];
     assert_float_relative_matrix_eq(&pars_mats.score.y, &expected_y, 0.001);
-    let tie_1 = pars_mats.trace.m[5][3];
 
     assert_eq!(
         pars_mats.trace.m,
@@ -847,7 +846,7 @@ fn fill_matrix_diff_branch_models_2() {
             vec![GapInY, GapInY, Matc, Matc],
             vec![GapInY, GapInY, Matc, Matc],
             vec![GapInY, GapInY, GapInY, GapInY],
-            vec![GapInY, GapInY, Matc, tie_1]
+            vec![GapInY, GapInY, Matc, Matc]
         ]
     );
     assert_eq!(
@@ -861,8 +860,6 @@ fn fill_matrix_diff_branch_models_2() {
             vec![GapInY, Matc, Matc, GapInX],
         ]
     );
-    let tie_2 = pars_mats.trace.y[4][3];
-    let tie_3 = pars_mats.trace.y[5][2];
 
     assert_eq!(
         pars_mats.trace.y,
@@ -871,8 +868,8 @@ fn fill_matrix_diff_branch_models_2() {
             vec![GapInY, GapInY, GapInX, GapInY],
             vec![GapInY, GapInY, GapInX, Matc],
             vec![GapInY, GapInY, GapInX, GapInY],
-            vec![GapInY, GapInY, Matc, tie_2],
-            vec![GapInY, GapInY, tie_3, Matc],
+            vec![GapInY, GapInY, Matc, Matc],
+            vec![GapInY, GapInY, Matc, Matc],
         ]
     );
 }

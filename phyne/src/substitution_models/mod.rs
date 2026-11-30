@@ -3,7 +3,6 @@ use std::fmt::{Debug, Display};
 use std::marker::{PhantomData, Sized};
 use std::ops::Mul;
 
-use faer;
 use hashbrown::HashMap;
 use nalgebra::DMatrix;
 
@@ -56,6 +55,63 @@ struct Decomposition {
     eigenvalues: FreqVector,
 }
 
+fn jacobi_eigen(mut a: DMatrix<f64>) -> Option<(DMatrix<f64>, FreqVector)> {
+    let n = a.nrows();
+    // if n == 0 || a.iter().any(|x| !x.is_finite()) {
+    //     return None;
+    // }
+    let mut u = DMatrix::<f64>::identity(n, n);
+    let scale = a.amax();
+    //if scale == 0.0 {
+    //    return Some((u, a.diagonal()));
+    //}
+    for x in a.iter_mut() {
+        *x /= scale;
+    }
+
+    for _ in 0..64 {
+        let mut changed = false;
+        for p in 0..n {
+            for r in (p + 1)..n {
+                let b = a[(p, r)];
+                if b.abs() <= f64::EPSILON {
+                    continue;
+                }
+                changed = true;
+                let h = (a[(r, r)] - a[(p, p)]) * 0.5;
+                let t = b / (h + h.hypot(b).copysign(h));
+                let c = 1.0 / 1.0_f64.hypot(t);
+                let s = t * c;
+                a[(p, p)] -= t * b;
+                a[(r, r)] += t * b;
+                a[(p, r)] = 0.0;
+                a[(r, p)] = 0.0;
+
+                for i in 0..n {
+                    if i != p && i != r {
+                        let x = a[(i, p)];
+                        let y = a[(i, r)];
+                        let xp = c * x - s * y;
+                        let yr = s * x + c * y;
+                        a[(i, p)] = xp;
+                        a[(p, i)] = xp;
+                        a[(i, r)] = yr;
+                        a[(r, i)] = yr;
+                    }
+                    let x = u[(i, p)];
+                    let y = u[(i, r)];
+                    u[(i, p)] = c * x - s * y;
+                    u[(i, r)] = s * x + c * y;
+                }
+            }
+        }
+        if !changed {
+            return Some((u, a.diagonal() * scale));
+        }
+    }
+    None
+}
+
 fn decomp<Q: QMatrix>(qmatrix: &Q) -> Option<Decomposition> {
     let freqs = qmatrix.freqs();
     if freqs.iter().any(|&pi| !pi.is_finite() || pi <= 0.0) {
@@ -67,18 +123,24 @@ fn decomp<Q: QMatrix>(qmatrix: &Q) -> Option<Decomposition> {
     let n = freqs.len();
     let symmetric = DMatrix::from_fn(n, n, |i, j| q[(i, j)] * sqrt_pi[i] / sqrt_pi[j]);
 
-    // more accurate for small values than the nalgebra version
-    let matrix = faer::Mat::from_fn(n, n, |i, j| symmetric[(i, j)]);
-    let eig =
-        faer::linalg::solvers::SelfAdjointEigen::new(matrix.as_ref(), faer::Side::Lower).ok()?;
+    // A reversible model gives a symmetric matrix, up to rounding.
+    for i in 0..n {
+        for j in 0..i {
+            let a = symmetric[(i, j)];
+            let b = symmetric[(j, i)];
+            let tolerance = 1e-12 * a.abs().max(b.abs());
+            if (a - b).abs() > tolerance {
+                return None;
+            }
+        }
+    }
 
-    let u = eig.U();
-    let values = eig.S().column_vector();
+    let (u, eigenvalues) = jacobi_eigen(symmetric)?;
 
     Some(Decomposition {
-        left: DMatrix::from_fn(n, n, |i: usize, k| u[(i, k)] / sqrt_pi[i]),
+        left: DMatrix::from_fn(n, n, |i, k| u[(i, k)] / sqrt_pi[i]),
         right: DMatrix::from_fn(n, n, |k, j| u[(j, k)] * sqrt_pi[j]),
-        eigenvalues: FreqVector::from_iterator(n, (0..n).map(|k| values[k])),
+        eigenvalues,
     })
 }
 
@@ -124,6 +186,7 @@ impl<Q: QMatrix> EvoModel for SubstModel<Q> {
     fn p(&self, time: f64) -> ProbabilityMatrix {
         // If time > 1e10f64 the matrix exponentiation breaks and stops converging, but before it breaks
         // starting with 1e5f64 it converges to the same result.
+        //return (self.q().clone() * time).exp();
         if time == 0.0 {
             return ProbabilityMatrix::identity(self.n(), self.n());
         }
