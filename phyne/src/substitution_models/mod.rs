@@ -273,16 +273,11 @@ impl<Q: QMatrix, A: Alignment> SubstitutionCost<Q, A> {
         let mut partial = &tmp_values.node_models[idx] * product;
         for (site, mut column) in partial.column_iter_mut().enumerate() {
             let scale = column.max();
-            let inherited = tmp_values.log_scales[left][site] + tmp_values.log_scales[right][site];
-            tmp_values.log_scales[idx][site] = if scale > 0.0 {
-                for value in column.iter_mut() {
-                    *value /= scale;
-                }
-                inherited + scale.ln()
-            } else {
-                // A zero column represents an impossible observation.
-                inherited
-            };
+            for value in column.iter_mut() {
+                *value /= scale;
+            }
+            tmp_values.log_scales[idx][site] =
+                tmp_values.log_scales[left][site] + tmp_values.log_scales[right][site] + scale.ln();
         }
         tmp_values.node_info[idx] = partial;
         tmp_values.node_info_valid[idx] = true;
