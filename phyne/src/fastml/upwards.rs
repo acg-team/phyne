@@ -1,7 +1,6 @@
 //! Shared node-first upward traversal for joint and marginal reconstruction.
 use super::ReconstructionMode;
 use crate::evolutionary_models::ProbabilityMatrix;
-use crate::fastml::IndelReconstruction;
 use crate::tree::{NodeIdx::Leaf, Tree};
 use nalgebra::DMatrix;
 

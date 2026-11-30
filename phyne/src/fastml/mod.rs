@@ -7,18 +7,17 @@
 
 use nalgebra::DMatrix;
 
-use crate::alignment::{Alignment, AncestralAlignment, Sequences, MASA, MSA};
+use crate::alignment::{Alignment, AncestralAlignment, Sequences};
 use crate::alphabets::GAP;
 use crate::asr::AncestralSequenceReconstruction;
 use crate::evolutionary_models::{EvoModel, ProbabilityMatrix};
-use crate::phylo_info::{set_missing_tree_node_ids, PhyloInfo};
+use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::{QMatrix, SubstModel};
 use crate::tree::Tree;
-use crate::{aligned_seq, record, Error, Result};
+use crate::{aligned_seq, record, Result};
 
 mod joint;
 mod marginal;
-use marginal::MarginalReconstruction;
 mod upwards;
 use upwards::{log_sum_exp, upward, Upward};
 mod indels;
@@ -82,7 +81,7 @@ fn selected_states<Q: QMatrix, AA: AncestralAlignment>(
             joint::infer(
                 phylo,
                 model.freqs().as_slice(),
-                &precompute_log_transitions(&model, &phylo.tree),
+                &precompute_log_transitions(model, &phylo.tree),
                 observations(phylo),
                 gaps,
             )
@@ -91,7 +90,7 @@ fn selected_states<Q: QMatrix, AA: AncestralAlignment>(
         ReconstructionMode::Marginal => marginal::infer(
             phylo,
             model.freqs().as_slice(),
-            &precompute_log_transitions(&model, &phylo.tree),
+            &precompute_log_transitions(model, &phylo.tree),
             observations(phylo),
             gaps,
         )
@@ -214,4 +213,6 @@ impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA>
         build_alignment(phylo, states)
     }
 }
+#[cfg(test)]
+#[cfg_attr(coverage, coverage(off))]
 mod tests;

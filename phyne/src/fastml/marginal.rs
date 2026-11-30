@@ -4,7 +4,6 @@ use nalgebra::DMatrix;
 use super::{log_sum_exp, upward, ReconstructionMode, Upward};
 use crate::alignment::Alignment;
 use crate::evolutionary_models::ProbabilityMatrix;
-use crate::fastml::observations;
 use crate::phylo_info::PhyloInfo;
 
 /// Conditional state probabilities using observations from the entire tree.

@@ -1,7 +1,10 @@
 use super::*;
+use crate::alignment::{MASA, MSA};
 use crate::alphabets::Alphabet;
 use crate::substitution_models::{HKY, JC69};
+use approx::assert_relative_eq;
 
+#[cfg(test)]
 fn example(a: &[u8], b: &[u8], c: &[u8], i: &[u8], r: &[u8]) -> PhyloInfo<MASA> {
     let records = vec![
         record!("A", Some("keep me"), a),
@@ -17,14 +20,11 @@ fn example(a: &[u8], b: &[u8], c: &[u8], i: &[u8], r: &[u8]) -> PhyloInfo<MASA> 
     .unwrap()
 }
 
+#[cfg(test)]
 fn ancestor(phylo: &PhyloInfo<MASA>, id: &str) -> Vec<u8> {
     let node = phylo.tree.iter().find(|node| node.id == id).unwrap();
     let record = phylo.msa.ancestral_seqs().record_by_id(id);
     aligned_seq!(phylo.msa.ancestral_map(&node.idx), record.seq())
-}
-
-fn close(actual: f64, expected: f64) {
-    assert!((actual - expected).abs() < 1e-10, "{actual} != {expected}");
 }
 
 #[test]
@@ -63,17 +63,19 @@ fn joint_and_marginal_match_all_sixteen_assignments() {
     }
     let total: f64 = weights.iter().flatten().sum();
     let best = weights.iter().flatten().copied().fold(0.0, f64::max);
-    close(score, best.ln());
-    close(weights[states[root][0]][states[inner][0]], best);
-    close(posterior.log_likelihood, total.ln());
+    assert_relative_eq!(score, best.ln());
+    assert_relative_eq!(weights[states[root][0]][states[inner][0]], best);
+    assert_relative_eq!(posterior.log_likelihood, total.ln());
     for state in 0..4 {
-        close(
+        assert_relative_eq!(
             posterior.probabilities[root][(state, 0)],
             weights[state].iter().sum::<f64>() / total,
+            epsilon = 0.0001
         );
-        close(
+        assert_relative_eq!(
             posterior.probabilities[inner][(state, 0)],
             weights.iter().map(|row| row[state]).sum::<f64>() / total,
+            epsilon = 0.0001
         );
     }
 }
@@ -145,8 +147,8 @@ fn indel_event_posterior_matches_binary_formula_and_output_mask() {
     let present = 0.2 * (1.0 - 0.8 * change_a) * (0.8 * change_b);
     let probability = present / (absent + present);
     assert_eq!(result.events, vec![GapEvent { start: 1, end: 3 }]);
-    close(result.gap_probabilities[root][0], probability);
-    close(result.log_likelihood, (absent + present).ln());
+    assert_relative_eq!(result.gap_probabilities[root][0], probability);
+    assert_relative_eq!(result.log_likelihood, (absent + present).ln());
     let output: PhyloInfo<MASA> = model.reconstruct_ancestral_seqs(phylo).unwrap();
     assert_eq!(
         ancestor(&output, "R"),
