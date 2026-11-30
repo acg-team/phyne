@@ -144,37 +144,37 @@ mod tests {
 
         let s1 = record!("s1", b"AAAAAAAA");
         let s2 = record!("s2", b"AAAAAAAA");
-        assert_relative_eq!(dna_corr.dist(&s1, &s2), 0.0);
-        assert_relative_eq!(dna_corr.dist(&s1, &s1), 0.0);
+        assert_eq!(dna_corr.dist(&s1, &s2), 0.0);
+        assert_eq!(dna_corr.dist(&s1, &s1), 0.0);
 
         let s1 = record!("s1", b"AAAAAAAA");
         let s2 = record!("s2", b"TTTTTTTT");
-        assert_relative_eq!(dna_corr.dist(&s1, &s2), s1.seq().len() as f64);
+        assert_eq!(dna_corr.dist(&s1, &s2), s1.seq().len() as f64);
 
         let s1 = record!("s1", b"AAAAAAAAAAAAAAAA");
         let s2 = record!("s2", b"AAAAA");
-        assert_relative_eq!(
+        assert_eq!(
             dna_corr.dist(&s1, &s2),
             (s1.seq().len() - s2.seq().len()) as f64
         );
 
         let s1 = record!("s1", b"AAAAATAACAAAGTAAA");
         let s2 = record!("s2", b"AAAAATCAGT");
-        assert_relative_eq!(
+        assert_eq!(
             dna_corr.dist(&s1, &s2),
             (s1.seq().len() - s2.seq().len()) as f64
         );
 
         let s1 = record!("s1", b"AAAAAAAAAAAAAAAA");
         let s2 = record!("s2", b"TTTTT");
-        assert_relative_eq!(dna_corr.dist(&s1, &s2), s1.seq().len() as f64);
+        assert_eq!(dna_corr.dist(&s1, &s2), s1.seq().len() as f64);
     }
 
     #[test]
     fn levenshtein_symmetrical() {
         let a = record!("a", b"ARNDCQ");
         let b = record!("b", b"RNPCG");
-        assert_relative_eq!(Levenshtein.dist(&a, &b), Levenshtein.dist(&b, &a));
+        assert_eq!(Levenshtein.dist(&a, &b), Levenshtein.dist(&b, &a));
     }
 
     #[test]
@@ -183,8 +183,8 @@ mod tests {
 
         let s1 = record!("s1", b"AAAAAAAA");
         let s2 = record!("s2", b"AAAAAAAA");
-        assert_relative_eq!(dna_corr.dist(&s1, &s2), 0.0);
-        assert_relative_eq!(dna_corr.dist(&s1, &s1), 0.0);
+        assert_eq!(dna_corr.dist(&s1, &s2), 0.0);
+        assert_eq!(dna_corr.dist(&s1, &s1), 0.0);
     }
 
     #[test]
@@ -247,7 +247,7 @@ mod tests {
     fn levenshtein_dna_corrected_symmetrical() {
         let a = record!("a", b"TCAAAAAGGGAC");
         let b = record!("b", b"CTAGAGA");
-        assert_relative_eq!(
+        assert_eq!(
             LevenshteinDNACorrected.dist(&a, &b),
             LevenshteinDNACorrected.dist(&b, &a)
         );
@@ -259,8 +259,8 @@ mod tests {
 
         let s1 = record!("s1", b"PPPPPPPP");
         let s2 = record!("s2", b"PPPPPPPP");
-        assert_relative_eq!(prot_corr.dist(&s1, &s2), 0.0);
-        assert_relative_eq!(prot_corr.dist(&s1, &s1), 0.0);
+        assert_eq!(prot_corr.dist(&s1, &s2), 0.0);
+        assert_eq!(prot_corr.dist(&s1, &s1), 0.0);
     }
 
     #[test]
@@ -319,7 +319,7 @@ mod tests {
     fn levenshtein_protein_corrected_symmetrical() {
         let a = record!("a", b"ARNDCQ");
         let b = record!("b", b"RNPCG");
-        assert_relative_eq!(
+        assert_eq!(
             LevenshteinProteinCorrected.dist(&a, &b),
             LevenshteinProteinCorrected.dist(&b, &a)
         );
