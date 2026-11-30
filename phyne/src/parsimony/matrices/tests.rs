@@ -731,8 +731,6 @@ fn fill_matrix_diff_branch_models() {
             vec![GapInY, GapInY, GapInY]
         ]
     );
-    let tie = pars_mats.trace.y[4][2];
-    assert!(matches!(tie, Matc | GapInY));
 
     assert_eq!(
         pars_mats.trace.y,
@@ -741,7 +739,7 @@ fn fill_matrix_diff_branch_models() {
             vec![GapInY, GapInY, Matc],
             vec![GapInY, GapInY, GapInY],
             vec![GapInY, GapInY, GapInY],
-            vec![GapInY, GapInY, tie],
+            vec![GapInY, GapInY, GapInY],
         ]
     );
 }
