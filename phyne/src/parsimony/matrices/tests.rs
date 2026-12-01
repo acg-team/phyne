@@ -1,6 +1,6 @@
 use approx::assert_relative_eq;
 
-use crate::parsimony::matrices::Direction::*;
+use crate::parsimony::matrices::Direction::{self, *};
 use crate::parsimony::scoring::{GapCost as GC, ModelScoringBuilder as MCB, SimpleScoring};
 use crate::parsimony::{ParsimonyAlignmentMatrices as PAM, SiteFlag::*};
 use crate::substitution_models::{SubstModel, K80};
@@ -237,6 +237,7 @@ fn fill_matrix_gap_adjustment_1() {
             vec![GapInY, GapInY, GapInY],
         ]
     );
+
     assert_eq!(
         pars_mats.trace.y,
         vec![
@@ -711,36 +712,41 @@ fn fill_matrix_diff_branch_models() {
         vec![inf, 12.2035625, 12.680125],
     ];
     assert_float_relative_matrix_eq(&pars_mats.score.y, &expected_y, 0.001);
-    assert_eq!(
-        pars_mats.trace.m,
-        vec![
-            vec![Matc, GapInX, GapInX],
-            vec![GapInY, Matc, GapInX],
-            vec![GapInY, GapInY, Matc],
-            vec![GapInY, GapInY, GapInY],
-            vec![GapInY, GapInY, GapInY]
-        ]
+    assert_directions(
+        &pars_mats.trace.m,
+        &[
+            vec![MATC, GAPINX, GAPINX],
+            vec![GAPINY, MATC, GAPINX],
+            vec![GAPINY, GAPINY, MATC],
+            vec![GAPINY, GAPINY, GAPINY],
+            vec![GAPINY, GAPINY, GAPINY],
+        ],
     );
-    assert_eq!(
-        pars_mats.trace.x,
-        vec![
-            vec![GapInY, GapInX, GapInX],
-            vec![GapInY, GapInX, GapInX],
-            vec![GapInY, Matc, GapInX],
-            vec![GapInY, GapInY, Matc],
-            vec![GapInY, GapInY, GapInY]
-        ]
+    assert_directions(
+        &pars_mats.trace.x,
+        &[
+            vec![GAPINY, GAPINX, GAPINX],
+            vec![GAPINY, GAPINX, GAPINX],
+            vec![GAPINY, MATC, GAPINX],
+            vec![GAPINY, GAPINY, MATC],
+            vec![GAPINY, GAPINY, GAPINY],
+        ],
     );
 
-    assert_eq!(
-        pars_mats.trace.y,
-        vec![
-            vec![GapInX, GapInX, GapInX],
-            vec![GapInY, GapInY, Matc],
-            vec![GapInY, GapInY, GapInY],
-            vec![GapInY, GapInY, GapInY],
-            vec![GapInY, GapInY, GapInY],
-        ]
+    // Change in scoring matrix precision (introduced in #225, commit #dddafc2929a8b47264c85048f90f47cd12928261)
+    // means that on different systems the scores for picking a direction are not tied anymore and a different
+    // direction may be chosen in the traceback matrices.
+    // In this case we allow GapInY or Matc directions in the trace.y[4][2], although these values are never used in
+    // the actual alignment reconstruction.
+    assert_directions(
+        &pars_mats.trace.y,
+        &[
+            vec![GAPINX, GAPINX, GAPINX],
+            vec![GAPINY, GAPINY, MATC],
+            vec![GAPINY, GAPINY, GAPINY],
+            vec![GAPINY, GAPINY, GAPINY],
+            vec![GAPINY, GAPINY, GAPINY | MATC],
+        ],
     );
 }
 
@@ -836,39 +842,44 @@ fn fill_matrix_diff_branch_models_2() {
     ];
     assert_float_relative_matrix_eq(&pars_mats.score.y, &expected_y, 0.001);
 
-    assert_eq!(
-        pars_mats.trace.m,
-        vec![
-            vec![Matc, GapInX, GapInX, GapInX],
-            vec![GapInY, Matc, GapInX, GapInX],
-            vec![GapInY, GapInY, Matc, Matc],
-            vec![GapInY, GapInY, Matc, Matc],
-            vec![GapInY, GapInY, GapInY, GapInY],
-            vec![GapInY, GapInY, Matc, Matc]
-        ]
+    assert_directions(
+        &pars_mats.trace.m,
+        &[
+            vec![MATC, GAPINX, GAPINX, GAPINX],
+            vec![GAPINY, MATC, GAPINX, GAPINX],
+            vec![GAPINY, GAPINY, MATC, MATC],
+            vec![GAPINY, GAPINY, MATC, MATC],
+            vec![GAPINY, GAPINY, GAPINY, GAPINY],
+            vec![GAPINY, GAPINY, MATC, MATC],
+        ],
     );
-    assert_eq!(
-        pars_mats.trace.x,
-        vec![
-            vec![GapInY, GapInX, GapInX, GapInX],
-            vec![GapInY, GapInX, GapInX, GapInX],
-            vec![GapInY, GapInY, GapInY, GapInY],
-            vec![GapInY, GapInY, GapInY, GapInY],
-            vec![GapInY, GapInY, GapInY, GapInY],
-            vec![GapInY, Matc, Matc, GapInX],
-        ]
+    assert_directions(
+        &pars_mats.trace.x,
+        &[
+            vec![GAPINY, GAPINX, GAPINX, GAPINX],
+            vec![GAPINY, GAPINX, GAPINX, GAPINX],
+            vec![GAPINY, GAPINY, GAPINY, GAPINY],
+            vec![GAPINY, GAPINY, GAPINY, GAPINY],
+            vec![GAPINY, GAPINY, GAPINY, GAPINY],
+            vec![GAPINY, MATC, MATC, GAPINX],
+        ],
     );
 
-    assert_eq!(
-        pars_mats.trace.y,
-        vec![
-            vec![GapInX, GapInX, GapInX, GapInX],
-            vec![GapInY, GapInY, GapInX, GapInY],
-            vec![GapInY, GapInY, GapInX, Matc],
-            vec![GapInY, GapInY, GapInX, GapInY],
-            vec![GapInY, GapInY, Matc, Matc],
-            vec![GapInY, GapInY, Matc, Matc],
-        ]
+    // Change in scoring matrix precision (introduced in #225, commit #dddafc2929a8b47264c85048f90f47cd12928261)
+    // means that on different systems the scores for picking a direction are not tied anymore and a different
+    // direction may be chosen in the traceback matrices.
+    // In this case we allow GapInY or Matc directions in trace.y[5][2], although these values are never used in the
+    // actual alignment reconstruction.
+    assert_directions(
+        &pars_mats.trace.y,
+        &[
+            vec![GAPINX, GAPINX, GAPINX, GAPINX],
+            vec![GAPINY, GAPINY, GAPINX, GAPINY],
+            vec![GAPINY, GAPINY, GAPINX, MATC],
+            vec![GAPINY, GAPINY, GAPINX, GAPINY],
+            vec![GAPINY, GAPINY, MATC, MATC],
+            vec![GAPINY, GAPINY, GAPINY | MATC, MATC],
+        ],
     );
 }
 
@@ -1045,4 +1056,35 @@ fn traceback_diff_branch_models_3() {
     assert_eq!(alignment.map_x(), &align!(b"012345"));
     assert_eq!(alignment.map_y(), &align!(b"----01"));
     assert_relative_eq!(score + 7.686975 + 8.619275, 20.16745, epsilon = 0.0001);
+}
+
+/// Helpers to address the slightly different floating point values on different systems
+/// which remove a tie in the scores when chosing directions, leading to different choices recorded
+/// in the traceback matrices.
+const DIRS: [&[Direction]; 8] = [
+    /* 000 */ &[],
+    /* 001 */ &[Matc],
+    /* 010 */ &[GapInY],
+    /* 011 */ &[Matc, GapInY],
+    /* 100 */ &[GapInX],
+    /* 101 */ &[Matc, GapInX],
+    /* 110 */ &[GapInY, GapInX],
+    /* 111 */ &[Matc, GapInX, GapInY],
+];
+const MATC: usize = 0b001;
+const GAPINY: usize = 0b010;
+const GAPINX: usize = 0b100;
+
+fn assert_directions(trace: &[Vec<Direction>], expected: &[Vec<usize>]) {
+    for (i, row) in trace.iter().enumerate() {
+        for (j, &dir) in row.iter().enumerate() {
+            let exp = DIRS[expected[i][j]];
+            assert!(
+                exp.contains(&dir),
+                "Mismatch at index ({i}, {j}), expected {:?}, got {:?}",
+                exp,
+                dir
+            );
+        }
+    }
 }
