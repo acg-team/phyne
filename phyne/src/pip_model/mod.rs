@@ -10,8 +10,7 @@ use log::warn;
 use nalgebra::{DMatrix, DVector};
 
 use crate::alignment::{Alignment, Mapping};
-use crate::alphabets::{Alphabet, GAP};
-use crate::evolutionary_models::{EvoModel, FreqVector, ProbabilityMatrix, RateMatrix};
+use crate::evolutionary_models::{FreqVector, ProbabilityMatrix, RateMatrix};
 use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost, PARAM_RANGE_POSITIVE};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::{QMatrix, QMatrixMaker};
@@ -62,7 +61,7 @@ fn pip_q(q: &mut RateMatrix, subst_q: &RateMatrix, mu: f64) {
 
 impl<Q: QMatrix> PIPModel<Q> {
     fn from_substitution_with_params(subst_q: Q, pip_parameters: &[f64]) -> Self {
-        let n = subst_q.n();
+        let n = Q::n();
         let freqs = subst_q.freqs().clone().insert_row(n, 0.0);
         let mut q = RateMatrix::zeros(n + 1, n + 1);
         pip_q(&mut q, subst_q.q(), pip_parameters[1]);
@@ -90,6 +89,40 @@ impl<Q: QMatrix> PIPModel<Q> {
 
     fn param_range(&self, _: usize) -> ParamRange {
         PARAM_RANGE_POSITIVE
+    }
+
+    fn p(&self, time: f64) -> ProbabilityMatrix {
+        (self.q.clone() * time).exp()
+    }
+
+    fn freqs(&self) -> &FreqVector {
+        &self.freqs
+    }
+
+    fn set_freqs(&mut self, pi: FreqVector) -> Result<()> {
+        self.subst_q.set_freqs(pi)?;
+        self.freqs
+            .view_mut((0, 0), self.subst_q.freqs().shape())
+            .copy_from(self.subst_q.freqs());
+        pip_q(&mut self.q, self.subst_q.q(), self.params[1]);
+        Ok(())
+    }
+
+    fn set_param(&mut self, param: usize, value: f64) {
+        match param {
+            0 => {
+                self.params[0] = value;
+            }
+            1 => {
+                self.params[1] = value;
+                pip_q(&mut self.q, self.subst_q.q(), self.params[1]);
+            }
+            _ => {
+                self.params[param] = value;
+                self.subst_q.set_param(param - 2, value);
+                pip_q(&mut self.q, self.subst_q.q(), self.params[1]);
+            }
+        }
     }
 }
 
@@ -138,71 +171,6 @@ impl<Q: QMatrix + QMatrixMaker> PIPModel<Q> {
             subst_q,
             &params[..PIP_PARAM_N],
         ))
-    }
-}
-
-// TODO: where is this ever used?
-// See issue #119 https://github.com/acg-team/phyne/issues/119
-impl<Q: QMatrix> EvoModel for PIPModel<Q> {
-    fn p(&self, time: f64) -> ProbabilityMatrix {
-        (self.q().clone() * time).exp()
-    }
-
-    fn q(&self) -> &RateMatrix {
-        &self.q
-    }
-
-    fn rate(&self, i: u8, j: u8) -> f64 {
-        let n = self.subst_q.n();
-        if i == GAP {
-            self.q[(n, 0)]
-        } else if j == GAP {
-            self.q[(0, n)]
-        } else {
-            self.subst_q.rate(i, j)
-        }
-    }
-
-    fn freqs(&self) -> &FreqVector {
-        &self.freqs
-    }
-
-    fn set_freqs(&mut self, pi: FreqVector) -> Result<()> {
-        self.subst_q.set_freqs(pi)?;
-        self.freqs
-            .view_mut((0, 0), self.subst_q.freqs().shape())
-            .copy_from(self.subst_q.freqs());
-        pip_q(&mut self.q, self.subst_q.q(), self.params[1]);
-        Ok(())
-    }
-
-    fn params(&self) -> &[f64] {
-        &self.params
-    }
-
-    fn set_param(&mut self, param: usize, value: f64) {
-        match param {
-            0 => {
-                self.params[0] = value;
-            }
-            1 => {
-                self.params[1] = value;
-                pip_q(&mut self.q, self.subst_q.q(), self.params[1]);
-            }
-            _ => {
-                self.params[param] = value;
-                self.subst_q.set_param(param - 2, value);
-                pip_q(&mut self.q, self.subst_q.q(), self.params[1]);
-            }
-        }
-    }
-
-    fn n(&self) -> usize {
-        self.subst_q.n() + 1
-    }
-
-    fn alphabet() -> &'static Alphabet {
-        Q::alphabet()
     }
 }
 
@@ -337,7 +305,7 @@ impl<Q: QMatrix, M: Alignment> ModelSearchCost for PIPCost<Q, M> {
     }
 
     fn param(&self, param: usize) -> f64 {
-        self.model.params()[param]
+        self.model.params[param]
     }
 
     fn set_param(&mut self, param: usize, value: f64) {
