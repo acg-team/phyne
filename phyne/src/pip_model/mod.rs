@@ -203,8 +203,8 @@ pub struct PIPModelInfo<Q: QMatrix> {
 }
 
 impl<Q: QMatrix> PIPModelInfo<Q> {
-    pub fn new<M: Alignment>(info: &PhyloInfo<M>, model: &PIPModel<Q>) -> Result<Self> {
-        let n = model.q().nrows();
+    pub fn new<M: Alignment>(info: &PhyloInfo<M>) -> Result<Self> {
+        let n = Q::n() + 1;
         let node_count = info.tree.len();
         let msa_length = info.msa.len();
         let mut leaf_seq_info = HashMap::with_capacity(info.tree.leaves().len());
@@ -260,7 +260,7 @@ impl<Q: QMatrix, A: Alignment> PIPCostBuilder<Q, A> {
             bail!(Alphabet, "alphabet mismatch between model and alignment");
         }
 
-        let tmp = RefCell::new(PIPModelInfo::new(&self.info, &self.model).unwrap());
+        let tmp = RefCell::new(PIPModelInfo::new(&self.info).unwrap());
         Ok(PIPCost {
             model: self.model,
             info: self.info,
