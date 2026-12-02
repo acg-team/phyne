@@ -3,7 +3,7 @@ use std::fmt::Display;
 use log::{debug, info};
 use ordered_float::OrderedFloat;
 
-use crate::alphabets::ParsimonySet;
+use crate::alphabets::{Alphabet, ParsimonySet};
 use crate::parsimony::{
     CostMatrix, DiagonalZeros, GapCost, ParsimonyModel, ParsimonyScoring, Rounding,
 };
@@ -145,7 +145,7 @@ impl<P: ParsimonyModel> ModelScoring<P> {
 
 impl<P: ParsimonyModel> ParsimonyScoring for ModelScoring<P> {
     fn r#match(&self, blen: f64, i: &u8, j: &u8) -> f64 {
-        self.scoring(OrderedFloat(blen)).c[(P::alphabet().index(i), P::alphabet().index(j))]
+        self.scoring(OrderedFloat(blen)).c[(self.alphabet().index(i), self.alphabet().index(j))]
     }
 
     fn min_match(&self, blen: f64, i: &ParsimonySet, j: &ParsimonySet) -> f64 {
@@ -165,6 +165,10 @@ impl<P: ParsimonyModel> ParsimonyScoring for ModelScoring<P> {
 
     fn avg(&self, blen: f64) -> f64 {
         self.scoring(OrderedFloat(blen)).avg
+    }
+
+    fn alphabet(&self) -> &'static Alphabet {
+        self.model.alphabet()
     }
 }
 

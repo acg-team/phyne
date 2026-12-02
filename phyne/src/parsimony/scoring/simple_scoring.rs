@@ -1,6 +1,6 @@
 use std::fmt::Display;
 
-use crate::alphabets::ParsimonySet;
+use crate::alphabets::{Alphabet, ParsimonySet};
 use crate::parsimony::{GapCost, ParsimonyScoring};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,5 +56,9 @@ impl ParsimonyScoring for SimpleScoring {
 
     fn avg(&self, _: f64) -> f64 {
         self.mismatch
+    }
+
+    fn alphabet(&self) -> &'static Alphabet {
+        Alphabet::protein()
     }
 }
