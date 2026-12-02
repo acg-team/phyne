@@ -97,6 +97,10 @@ impl<Q: QMatrix> SubstModel<Q> {
         self.qmatrix.set_param(param, value);
     }
 
+    pub fn params(&self) -> &[f64] {
+        self.qmatrix.params()
+    }
+
     pub(crate) fn freqs(&self) -> &FreqVector {
         self.qmatrix.freqs()
     }
