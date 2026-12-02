@@ -562,7 +562,7 @@ fn pip_gtr_vs_gtr_params() {
         .run()
         .unwrap();
 
-    for i in 0..(o.cost.param_count() - 2) {
+    for i in 0..o.cost.param_count() {
         assert_relative_eq!(pip_o.cost.param(i + 2), o.cost.param(i), epsilon = 1e-2);
     }
 }
