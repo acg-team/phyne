@@ -110,7 +110,7 @@ impl QMatrix for JC69 {
         }
         Ok(())
     }
-    fn n(&self) -> usize {
+    fn n() -> usize {
         DNA_N
     }
     fn alphabet() -> &'static Alphabet {
@@ -205,7 +205,7 @@ impl QMatrix for K80 {
         }
         Ok(())
     }
-    fn n(&self) -> usize {
+    fn n() -> usize {
         DNA_N
     }
     fn alphabet() -> &'static Alphabet {
@@ -321,7 +321,7 @@ impl QMatrix for HKY {
         hky_q(&mut self.q, &self.freqs, self.kappa[0]);
         Ok(())
     }
-    fn n(&self) -> usize {
+    fn n() -> usize {
         DNA_N
     }
     fn alphabet() -> &'static Alphabet {
@@ -448,7 +448,7 @@ impl QMatrix for TN93 {
         tn93_q(&mut self.q, &self.freqs, &self.params);
         Ok(())
     }
-    fn n(&self) -> usize {
+    fn n() -> usize {
         DNA_N
     }
     fn alphabet() -> &'static Alphabet {
@@ -581,7 +581,7 @@ impl QMatrix for GTR {
         gtr_q(&mut self.q, &self.freqs, &self.params);
         Ok(())
     }
-    fn n(&self) -> usize {
+    fn n() -> usize {
         DNA_N
     }
     fn alphabet() -> &'static Alphabet {

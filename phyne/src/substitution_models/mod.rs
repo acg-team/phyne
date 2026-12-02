@@ -8,7 +8,7 @@ use nalgebra::DMatrix;
 
 use crate::alignment::Alignment;
 use crate::alphabets::Alphabet;
-use crate::evolutionary_models::{EvoModel, FreqVector, ProbabilityMatrix, RateMatrix};
+use crate::evolutionary_models::{FreqVector, ProbabilityMatrix, RateMatrix};
 use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::parsimony::{CostMatrix, DiagonalZeros, ParsimonyModel, Rounding};
 use crate::phylo_info::PhyloInfo;
@@ -44,7 +44,7 @@ pub trait QMatrix: Debug + Clone + Display {
     fn param_range(&self, param: usize) -> ParamRange;
     fn freqs(&self) -> &FreqVector;
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()>;
-    fn n(&self) -> usize;
+    fn n() -> usize;
     fn alphabet() -> &'static Alphabet;
 }
 
@@ -78,7 +78,7 @@ impl<Q: QMatrix + QMatrixMaker> SubstModel<Q> {
     }
 }
 
-impl<Q: QMatrix> EvoModel for SubstModel<Q> {
+impl<Q: QMatrix> SubstModel<Q> {
     fn p(&self, time: f64) -> ProbabilityMatrix {
         // If time > 1e10f64 the matrix exponentiation breaks and stops converging, but before it breaks
         // starting with 1e5f64 it converges to the same result.
@@ -89,36 +89,20 @@ impl<Q: QMatrix> EvoModel for SubstModel<Q> {
         }
     }
 
-    fn q(&self) -> &RateMatrix {
+    pub(crate) fn q(&self) -> &RateMatrix {
         self.qmatrix.q()
-    }
-
-    fn rate(&self, i: u8, j: u8) -> f64 {
-        self.qmatrix.rate(i, j)
-    }
-
-    fn params(&self) -> &[f64] {
-        self.qmatrix.params()
     }
 
     fn set_param(&mut self, param: usize, value: f64) {
         self.qmatrix.set_param(param, value);
     }
 
-    fn freqs(&self) -> &FreqVector {
+    pub(crate) fn freqs(&self) -> &FreqVector {
         self.qmatrix.freqs()
     }
 
     fn set_freqs(&mut self, pi: FreqVector) -> Result<()> {
         self.qmatrix.set_freqs(pi)
-    }
-
-    fn n(&self) -> usize {
-        self.qmatrix.n()
-    }
-
-    fn alphabet() -> &'static Alphabet {
-        Q::alphabet()
     }
 }
 
@@ -361,6 +345,10 @@ impl<Q: QMatrix> ParsimonyModel for SubstModel<Q> {
             scores.fill_diagonal(0.0);
         }
         scores
+    }
+
+    fn alphabet(&self) -> &'static Alphabet {
+        Q::alphabet()
     }
 }
 
