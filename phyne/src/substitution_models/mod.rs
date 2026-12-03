@@ -4,7 +4,7 @@ use std::marker::{PhantomData, Sized};
 use std::ops::Mul;
 
 use hashbrown::HashMap;
-use nalgebra::DMatrix;
+use nalgebra::{DMatrix, DVector};
 
 use crate::alignment::Alignment;
 use crate::alphabets::Alphabet;
@@ -269,13 +269,11 @@ impl<Q: QMatrix, A: Alignment> SubstitutionCost<Q, A> {
         }
         let left = usize::from(&node.children[0]);
         let right = usize::from(&node.children[1]);
-        let product = tmp_values.node_info[left].component_mul(&tmp_values.node_info[right]);
-        let mut partial = &tmp_values.node_models[idx] * product;
+        let mut partial = &tmp_values.node_models[idx]
+            * tmp_values.node_info[left].component_mul(&tmp_values.node_info[right]);
         for (site, mut column) in partial.column_iter_mut().enumerate() {
             let scale = column.max();
-            for value in column.iter_mut() {
-                *value /= scale;
-            }
+            column.unscale_mut(scale);
             tmp_values.log_scales[idx][site] =
                 tmp_values.log_scales[left][site] + tmp_values.log_scales[right][site] + scale.ln();
         }
@@ -292,13 +290,14 @@ impl<Q: QMatrix, A: Alignment> SubstitutionCost<Q, A> {
         let node = tree.node(node_idx);
         let idx = usize::from(node_idx);
 
+        if tmp_values.node_info_valid[idx] && tmp_values.node_models_valid[idx] {
+            return;
+        }
+
         if !tmp_values.node_models_valid[idx] {
             tmp_values.node_models[idx] = self.model.p(node.blen);
             tmp_values.node_models_valid[idx] = true;
             tmp_values.node_info_valid[idx] = false;
-        }
-        if tmp_values.node_info_valid[idx] {
-            return;
         }
 
         let leaf_seq = tmp_values.leaf_seq_info.get(node_idx).unwrap();
@@ -315,7 +314,7 @@ pub struct SubstModelInfo<Q: QMatrix> {
     phantom: PhantomData<Q>,
     node_info: Vec<DMatrix<f64>>,
     node_info_valid: Vec<bool>,
-    log_scales: Vec<Vec<f64>>,
+    log_scales: Vec<DVector<f64>>,
     node_models: Vec<RateMatrix>,
     node_models_valid: Vec<bool>,
     leaf_seq_info: HashMap<NodeIdx, DMatrix<f64>>,
@@ -345,7 +344,7 @@ impl<Q: QMatrix> SubstModelInfo<Q> {
             phantom: PhantomData,
             node_info: vec![DMatrix::<f64>::zeros(n, msa_length); node_count],
             node_info_valid: vec![false; node_count],
-            log_scales: vec![vec![0.0; msa_length]; node_count],
+            log_scales: vec![DVector::<f64>::zeros(msa_length); node_count],
             node_models: vec![RateMatrix::zeros(n, n); node_count],
             node_models_valid: vec![false; node_count],
             leaf_seq_info,
