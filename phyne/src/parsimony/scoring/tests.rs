@@ -9,7 +9,7 @@ use crate::parsimony::{
 use crate::substitution_models::*;
 
 #[test]
-fn default_costs() {
+fn simple_scoring_basic() {
     let mismatch = 1.0;
     let gap = GapCost {
         open: 2.5,
