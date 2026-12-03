@@ -2,7 +2,6 @@
 
 use std::f64::consts::LN_2;
 
-use approx::relative_eq;
 use rstest::rstest;
 
 use crate::tkf_model::tkf_indel::{eta, ln_beta, ln_h1, ln_i1, ln_n0};

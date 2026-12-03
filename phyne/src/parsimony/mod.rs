@@ -7,8 +7,7 @@ use nalgebra::DMatrix;
 
 use crate::aligned_seq;
 use crate::alignment::{Aligner, Alignment, InternalAlignments, PairwiseAlignment, Sequences};
-use crate::alphabets::ParsimonySet;
-use crate::evolutionary_models::EvoModel;
+use crate::alphabets::{Alphabet, ParsimonySet};
 use crate::phylo_info::PhyloInfo;
 use crate::tree::{
     NodeIdx::{Internal as Int, Leaf},
@@ -26,8 +25,9 @@ pub(crate) use helpers::*;
 
 pub(crate) type CostMatrix = DMatrix<f64>;
 
-pub trait ParsimonyModel: EvoModel + Debug + Display + Clone {
+pub trait ParsimonyModel: Debug + Display + Clone {
     fn scoring(&self, time: f64, diagonals: &DiagonalZeros, rounding: &Rounding) -> CostMatrix;
+    fn alphabet(&self) -> &'static Alphabet;
 }
 
 pub struct ParsimonyAligner<PS: ParsimonyScoring> {

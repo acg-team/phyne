@@ -9,7 +9,7 @@ use crate::parsimony::{
 use crate::substitution_models::*;
 
 #[test]
-fn default_costs() {
+fn simple_scoring_basic() {
     let mismatch = 1.0;
     let gap = GapCost {
         open: 2.5,
@@ -369,4 +369,15 @@ fn min_match_basic(#[case] set1: &[u8], #[case] set2: &[u8]) {
         };
         assert_relative_eq!(score, cost.min_match(blen, set1, set2))
     }
+}
+
+#[test]
+fn simple_scoring_alphabet() {
+    let mismatch = 3.5;
+    let gap = GapCost {
+        open: 2.5,
+        ext: 0.5,
+    };
+    let cost = SimpleScoring::new(mismatch, gap);
+    assert_eq!(cost.alphabet(), Alphabet::protein());
 }

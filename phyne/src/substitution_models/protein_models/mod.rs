@@ -138,7 +138,7 @@ macro_rules! define_protein_model {
                 &[]
             }
 
-            fn n(&self) -> usize {
+            fn n() -> usize {
                 PROTEIN_N
             }
 
