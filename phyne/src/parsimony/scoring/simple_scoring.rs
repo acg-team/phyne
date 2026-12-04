@@ -58,6 +58,8 @@ impl ParsimonyScoring for SimpleScoring {
         self.mismatch
     }
 
+    /// This method is just a stub for now since at the moment `SimpleScoring::alphabet()` is never read.
+    /// Should be refactored to return the correct alphabet for the scoring scheme (see issue #229).
     fn alphabet(&self) -> &'static Alphabet {
         Alphabet::protein()
     }
