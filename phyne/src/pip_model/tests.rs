@@ -122,6 +122,10 @@ fn pip_dna_hky_as_k80() {
     assert_eq!(pip_k80.mu(), pip_hky.mu());
     assert_eq!(pip_k80.freqs(), pip_hky.freqs());
 
+    assert_eq!(
+        PIPModel::<K80>::param_count(),
+        PIPModel::<HKY>::param_count()
+    );
     for i in 0..K80::param_count() {
         assert_eq!(pip_k80.subst_q.param(i), pip_hky.subst_q.param(i));
     }
