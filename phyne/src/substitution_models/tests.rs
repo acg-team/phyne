@@ -17,7 +17,7 @@ use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
 use crate::substitution_models::{
     dna_models::{GTR, HKY, JC69, K80, TN93},
     protein_models::{BLOSUM, HIVB, WAG},
-    QMatrix, QMatrixMaker, SubstModel, SubstitutionCostBuilder as SCB,
+    QMatrix, QMatrixMaker, SubstModel, SubstitutionCostBuilder as SCB, FREQUENCY_EPSILON,
 };
 use crate::{frequencies, record_wo_desc as record, tree, Error, SubstitutionModelError};
 
@@ -1434,8 +1434,6 @@ fn dna_degenerate_freqs() {
 fn degenerate_freqs_w_precision_template<Q: QMatrix + QMatrixMaker>(params: &[f64]) {
     let n = Q::alphabet().len();
     for i in 0..n {
-        use crate::evolutionary_models::FREQUENCY_EPSILON;
-
         let mut degenerate_freqs = vec![0.0; n];
         degenerate_freqs[i] = 1.0 - FREQUENCY_EPSILON / std::f64::consts::E;
 

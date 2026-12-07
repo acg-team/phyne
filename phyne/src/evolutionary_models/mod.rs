@@ -19,7 +19,3 @@ pub enum FrequencyOptimisation {
     /// The frequencies are fixed and not optimised.
     Fixed,
 }
-
-/// The epsilon value used to determine degenerate frequencies (cases when all but one frequency value is effectively
-/// non-zero).
-pub(crate) const FREQUENCY_EPSILON: f64 = 1e-10;

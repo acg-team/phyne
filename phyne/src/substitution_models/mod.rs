@@ -25,6 +25,9 @@ pub use protein_models::*;
 pub mod simulate_msa;
 pub use simulate_msa::*;
 
+/// The epsilon value used to validate stationary frequency values.
+pub(crate) const FREQUENCY_EPSILON: f64 = 1e-10;
+
 pub trait QMatrixMaker {
     fn create(frequencies: &[f64], params: &[f64]) -> Result<Self>
     where
