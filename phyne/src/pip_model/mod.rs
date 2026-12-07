@@ -96,7 +96,7 @@ impl<Q: QMatrix> PIPModel<Q> {
     }
 
     fn freqs(&self) -> &FreqVector {
-        &self.freqs
+        self.subst_q.freqs()
     }
 
     fn set_freqs(&mut self, pi: FreqVector) -> Result<()> {
@@ -439,7 +439,7 @@ impl<Q: QMatrix, M: Alignment> PIPCost<Q, M> {
             tmp.ftilde[idx] = tmp.leaf_seq_info.get(node_idx).unwrap().clone();
 
             tmp.f[idx] = tmp.ftilde[idx]
-                .tr_mul(self.model.freqs())
+                .tr_mul(&self.model.freqs)
                 .component_mul(&tmp.anc[idx].column(0));
 
             tmp.pnu[idx] = tmp.f[idx].clone() * tmp.surv_ins_weights[idx];
@@ -496,7 +496,7 @@ impl<Q: QMatrix, M: Alignment> PIPCost<Q, M> {
         tmp.ftilde[idx] = (&tmp.models[x_idx])
             .mul(&tmp.ftilde[x_idx])
             .component_mul(&(&tmp.models[y_idx]).mul(&tmp.ftilde[y_idx]));
-        tmp.f[idx] = tmp.ftilde[idx].tr_mul(self.model.freqs());
+        tmp.f[idx] = tmp.ftilde[idx].tr_mul(&self.model.freqs);
     }
 
     fn set_model(&self, tree: &Tree, node_idx: &NodeIdx) {
