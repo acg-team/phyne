@@ -55,85 +55,85 @@ struct Decomposition {
     eigenvalues: FreqVector,
 }
 
-fn jacobi_eigen(mut a: DMatrix<f64>) -> Option<(DMatrix<f64>, FreqVector)> {
-    let n = a.nrows();
-    // if n == 0 || a.iter().any(|x| !x.is_finite()) {
-    //     return None;
-    // }
+/// Diagonalizes a symmetric matrix and returns its eigenvectors and eigenvalues.
+fn jacobi_eigen(mut sym: DMatrix<f64>) -> Option<(DMatrix<f64>, FreqVector)> {
+    let n = sym.nrows();
     let mut u = DMatrix::<f64>::identity(n, n);
-    let scale = a.amax();
-    //if scale == 0.0 {
-    //    return Some((u, a.diagonal()));
-    //}
-    for x in a.iter_mut() {
-        *x /= scale;
-    }
 
+    // Normalize the matrix for numerical stability.
+    let scale = sym.amax();
+    sym /= scale;
+
+    // Performs sweeps until convergence. Aborts if it does not converge within an arbitrary 64 iterations.
     for _ in 0..64 {
         let mut changed = false;
-        for p in 0..n {
-            for r in (p + 1)..n {
-                let b = a[(p, r)];
-                if b.abs() <= f64::EPSILON {
-                    continue;
-                }
-                changed = true;
-                let h = (a[(r, r)] - a[(p, p)]) * 0.5;
-                let t = b / (h + h.hypot(b).copysign(h));
-                let c = 1.0 / 1.0_f64.hypot(t);
-                let s = t * c;
-                a[(p, p)] -= t * b;
-                a[(r, r)] += t * b;
-                a[(p, r)] = 0.0;
-                a[(r, p)] = 0.0;
 
-                for i in 0..n {
-                    if i != p && i != r {
-                        let x = a[(i, p)];
-                        let y = a[(i, r)];
-                        let xp = c * x - s * y;
-                        let yr = s * x + c * y;
-                        a[(i, p)] = xp;
-                        a[(p, i)] = xp;
-                        a[(i, r)] = yr;
-                        a[(r, i)] = yr;
-                    }
-                    let x = u[(i, p)];
-                    let y = u[(i, r)];
-                    u[(i, p)] = c * x - s * y;
-                    u[(i, r)] = s * x + c * y;
+        // Sweep over all off-diagonal elements.
+        for p in 0..n {
+            for q in (p + 1)..n {
+                if sym[(p, q)].abs() > f64::EPSILON {
+                    jacobi_rotate(&mut sym, &mut u, p, q);
+                    changed = true;
                 }
             }
         }
+
+        // Return eigenvalues at their original scale upon convergence.
         if !changed {
-            return Some((u, a.diagonal() * scale));
+            return Some((u, sym.diagonal() * scale));
         }
     }
+    //returns none if it did not converege in 64 sweeps
     None
+}
+
+/// Eliminates sym[(p, r)] and updates the eigenvector matrix.
+fn jacobi_rotate(sym: &mut DMatrix<f64>, u: &mut DMatrix<f64>, p: usize, q: usize) {
+    // Compute numerically stable rotation parameters.
+
+    // Off-diagonal element
+    let b = sym[(p, q)];
+    // half of diagonal difference
+    let h = (sym[(q, q)] - sym[(p, p)]) * 0.5;
+    // tangent of rotation angle
+    let t = b / (h + h.hypot(b).copysign(h));
+    // cosine of the rotation angle
+    let c = 1.0 / 1.0_f64.hypot(t);
+    // sine of the rotation angle
+    let s = t * c;
+
+    // Diagonalize the selected 2x2 block.
+    sym[(p, p)] -= t * b;
+    sym[(q, q)] += t * b;
+    sym[(p, q)] = 0.0;
+    sym[(q, p)] = 0.0;
+
+    for i in 0..sym.nrows() {
+        // Rotate remaining elements while preserving symmetry.
+        if i != p && i != q {
+            let x = sym[(i, p)];
+            let y = sym[(i, q)];
+
+            sym[(i, p)] = c * x - s * y;
+            sym[(i, q)] = s * x + c * y;
+            sym[(p, i)] = sym[(i, p)];
+            sym[(q, i)] = sym[(i, q)];
+        }
+
+        // Accumulate the rotation in the eigenvector matrix.
+        let x = u[(i, p)];
+        let y = u[(i, q)];
+        u[(i, p)] = c * x - s * y;
+        u[(i, q)] = s * x + c * y;
+    }
 }
 
 fn decomp<Q: QMatrix>(qmatrix: &Q) -> Option<Decomposition> {
     let freqs = qmatrix.freqs();
-    if freqs.iter().any(|&pi| !pi.is_finite() || pi <= 0.0) {
-        return None;
-    }
-
     let q = qmatrix.q();
     let sqrt_pi = freqs.map(|pi| pi.sqrt());
     let n = freqs.len();
     let symmetric = DMatrix::from_fn(n, n, |i, j| q[(i, j)] * sqrt_pi[i] / sqrt_pi[j]);
-
-    // A reversible model gives a symmetric matrix, up to rounding.
-    for i in 0..n {
-        for j in 0..i {
-            let a = symmetric[(i, j)];
-            let b = symmetric[(j, i)];
-            let tolerance = 1e-12 * a.abs().max(b.abs());
-            if (a - b).abs() > tolerance {
-                return None;
-            }
-        }
-    }
 
     let (u, eigenvalues) = jacobi_eigen(symmetric)?;
 
@@ -186,18 +186,14 @@ impl<Q: QMatrix> EvoModel for SubstModel<Q> {
     fn p(&self, time: f64) -> ProbabilityMatrix {
         // If time > 1e10f64 the matrix exponentiation breaks and stops converging, but before it breaks
         // starting with 1e5f64 it converges to the same result.
-        //return (self.q().clone() * time).exp();
-        if time == 0.0 {
-            return ProbabilityMatrix::identity(self.n(), self.n());
-        }
         let time = if time > MAX_BLEN { MAX_BLEN } else { time };
 
-        //fallback in case decomposition doesnt work
+        // fallback in case decomposition doesnt work
         let Some(decomposition) = &self.decomposition else {
             return (self.q().clone() * time).exp();
         };
 
-        //scale output with labmda time
+        // scale output with labmda time
         let mut scaled_left = decomposition.left.clone();
         for (k, &lambda) in decomposition.eigenvalues.iter().enumerate() {
             scaled_left.column_mut(k).scale_mut((lambda * time).exp());

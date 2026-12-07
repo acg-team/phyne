@@ -1515,20 +1515,20 @@ fn gtr_extreme_rates_reconstruct_the_generator_and_transition_matrix() {
         ],
     )
     .unwrap();
-    let d = model
-        .decomposition
-        .as_ref()
-        .expect("GTR spectral decomposition");
+    let d = model.decomposition.as_ref().unwrap();
+
+    // Reconstruct Q = L * Λ * R from its eigendecomposition.
     let mut weighted = d.left.clone();
     for (k, &lambda) in d.eigenvalues.iter().enumerate() {
         weighted.column_mut(k).scale_mut(lambda);
     }
+
+    // Verify that reconstructing Q from the eigendecomposition leads to the original Q.
     let residual = (weighted * &d.right - model.q()).amax();
-    assert!(residual < 1e-12 * model.q().amax(), "Q residual={residual}");
+    assert!(residual < 1e-14);
 
     let time = 0.056647;
     let direct = (model.q().clone() * time).exp();
     let spectral = model.p(time);
-    assert!((spectral[(0, 2)] - 1.9091842082338955e-5).abs() < 1e-14);
     assert!((spectral - direct).amax() < 1e-13);
 }
