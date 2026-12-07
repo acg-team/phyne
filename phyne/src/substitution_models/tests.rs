@@ -1,9 +1,9 @@
 use std::ops::Mul;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use approx::assert_relative_eq;
 use assert_matches::assert_matches;
-use lazy_static::lazy_static;
 
 use crate::alignment::{Alignment, Sequences, MSA};
 use crate::alphabets::{Alphabet, AMINOACIDS, GAP};
@@ -30,12 +30,10 @@ const EQUAL_DNA_FREQS: [f64; 4] = [0.25; 4];
 #[cfg(test)]
 const EQUAL_PROTEIN_FREQS: [f64; 20] = [1.0 / 20.0; 20];
 
-lazy_static! {
-    static ref T: usize = K80::alphabet().index(&b'T');
-    static ref C: usize = K80::alphabet().index(&b'C');
-    static ref A: usize = K80::alphabet().index(&b'A');
-    static ref G: usize = K80::alphabet().index(&b'G');
-}
+static T: LazyLock<usize> = LazyLock::new(|| Alphabet::dna().index(&b'T'));
+static C: LazyLock<usize> = LazyLock::new(|| Alphabet::dna().index(&b'C'));
+static A: LazyLock<usize> = LazyLock::new(|| Alphabet::dna().index(&b'A'));
+static G: LazyLock<usize> = LazyLock::new(|| Alphabet::dna().index(&b'G'));
 
 #[cfg(test)]
 fn freqs_cannot_change_template<Q: QMatrix>(mut model: SubstModel<Q>) {
