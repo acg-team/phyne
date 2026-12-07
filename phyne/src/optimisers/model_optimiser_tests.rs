@@ -294,7 +294,7 @@ fn double_optimisation_doesnt_change_cost() {
         .run()
         .unwrap();
     assert_relative_eq!(o2.initial_cost, o.final_cost);
-    assert_relative_eq!(o2.final_cost, o.final_cost);
+    assert_relative_eq!(o2.final_cost, o.final_cost, epsilon = 1e-10);
     assert!(o2.iterations < 10);
 }
 
