@@ -1,3 +1,5 @@
+use rstest::rstest;
+
 use std::ops::Mul;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -6,7 +8,7 @@ use approx::assert_relative_eq;
 use assert_matches::assert_matches;
 
 use crate::alignment::{Alignment, Sequences, MSA};
-use crate::alphabets::{Alphabet, AMINOACIDS, GAP};
+use crate::alphabets::{Alphabet, GAP};
 use crate::evolutionary_models::{FreqVector, ProbabilityMatrix, RateMatrix};
 use crate::io::read_sequences;
 use crate::likelihood::ModelSearchCost;
@@ -448,11 +450,19 @@ fn dna_normalised_param_change() {
     assert_ne!(k80.q(), k80_old.q());
 }
 
-#[cfg(test)]
-fn protein_correct_access_template<Q: QMatrix>(model: SubstModel<Q>) {
+#[rstest]
+#[case::jc69(SubstModel::<JC69>::default())]
+#[case::k80(SubstModel::<K80>::default())]
+#[case::hky(SubstModel::<HKY>::default())]
+#[case::tn93(SubstModel::<TN93>::default())]
+#[case::gtr(SubstModel::<GTR>::default())]
+#[case::wag(SubstModel::<WAG>::default())]
+#[case::hivb(SubstModel::<HIVB>::default())]
+#[case::blosum(SubstModel::<BLOSUM>::default())]
+fn substitution_model_correct_access<Q: QMatrix>(#[case] model: SubstModel<Q>) {
     // Access all rates to ensure correct indexing
-    for i in AMINOACIDS.iter() {
-        for j in AMINOACIDS.iter() {
+    for i in model.alphabet().symbols() {
+        for j in model.alphabet().symbols() {
             let index_i = model.alphabet().index(i);
             let index_j = model.alphabet().index(j);
             assert!(model.q()[(index_i, index_j)].is_finite());
@@ -460,36 +470,20 @@ fn protein_correct_access_template<Q: QMatrix>(model: SubstModel<Q>) {
     }
 }
 
-#[test]
-fn protein_correct_access() {
-    protein_correct_access_template(SubstModel::<WAG>::default());
-    protein_correct_access_template(SubstModel::<HIVB>::default());
-    protein_correct_access_template(SubstModel::<BLOSUM>::default());
-}
-
-#[cfg(test)]
-fn protein_wrong_access_template<Q: QMatrix>(model: SubstModel<Q>) {
+#[rstest]
+#[case::jc69(SubstModel::<JC69>::default())]
+#[case::k80(SubstModel::<K80>::default())]
+#[case::hky(SubstModel::<HKY>::default())]
+#[case::tn93(SubstModel::<TN93>::default())]
+#[case::gtr(SubstModel::<GTR>::default())]
+#[case::wag(SubstModel::<WAG>::default())]
+#[case::hivb(SubstModel::<HIVB>::default())]
+#[case::blosum(SubstModel::<BLOSUM>::default())]
+#[should_panic]
+fn substitution_model_wrong_access<Q: QMatrix>(#[case] model: SubstModel<Q>) {
     let index_gap = model.alphabet().index(&GAP);
-    let index_l = model.alphabet().index(&b'L');
-    _ = model.q()[(index_gap, index_l)];
-}
-
-#[test]
-#[should_panic]
-fn protein_wrong_access_wag() {
-    protein_wrong_access_template(SubstModel::<WAG>::default());
-}
-
-#[test]
-#[should_panic]
-fn protein_wrong_access_hivb() {
-    protein_wrong_access_template(SubstModel::<HIVB>::default());
-}
-
-#[test]
-#[should_panic]
-fn protein_wrong_access_blosum() {
-    protein_wrong_access_template(SubstModel::<BLOSUM>::default());
+    let index_valid = model.alphabet().index(&b'A');
+    _ = model.q()[(index_gap, index_valid)];
 }
 
 #[cfg(test)]
