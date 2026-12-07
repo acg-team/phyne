@@ -65,10 +65,7 @@ fn pip_dna_jc69_correct() {
     let pip_jc69 = PIPModel::<JC69>::with_default_substitution(&[0.1, 0.4]).unwrap();
     assert_eq!(pip_jc69.lambda(), 0.1);
     assert_eq!(pip_jc69.mu(), 0.4);
-    assert_eq!(
-        pip_jc69.freqs(),
-        &frequencies!(&[0.25, 0.25, 0.25, 0.25, 0.0])
-    );
+    assert_eq!(pip_jc69.freqs(), &frequencies!(&[0.25, 0.25, 0.25, 0.25]));
     assert!(pip_jc69
         .q
         .diagonal()
@@ -85,10 +82,7 @@ fn pip_dna_k80_correct() {
     let pip_k80 = PIPModel::<K80>::new(&EQUAL_DNA_FREQS, &[lambda, mu, kappa]).unwrap();
     assert_eq!(pip_k80.lambda(), lambda);
     assert_eq!(pip_k80.mu(), mu);
-    assert_eq!(
-        pip_k80.freqs(),
-        &frequencies!(&[0.25, 0.25, 0.25, 0.25, 0.0])
-    );
+    assert_eq!(pip_k80.freqs(), &frequencies!(&[0.25, 0.25, 0.25, 0.25]));
     assert_eq!(pip_k80.subst_q.param(0), kappa);
     assert!(pip_k80
         .q
@@ -107,7 +101,7 @@ fn pip_dna_hky_correct() {
     let pip_hky = PIPModel::<HKY>::new(freqs, &[lambda, mu, kappa]).unwrap();
     assert_eq!(pip_hky.lambda(), lambda);
     assert_eq!(pip_hky.mu(), mu);
-    assert_eq!(pip_hky.freqs(), &frequencies!(freqs).insert_row(4, 0.0));
+    assert_eq!(pip_hky.freqs(), &frequencies!(freqs));
     assert_eq!(pip_hky.subst_q.param(0), kappa);
 }
 
@@ -255,10 +249,7 @@ fn pip_dna_tn93_correct() {
     diff = diff.insert_column(4, 0.5).insert_row(4, 0.0);
     let expected_q = tn93.q().clone().insert_column(4, 0.0).insert_row(4, 0.0) + diff;
     assert_relative_eq!(pip_tn93.q, expected_q, epsilon = 1e-10);
-    assert_relative_eq!(
-        pip_tn93.freqs(),
-        &frequencies!(&[0.22, 0.26, 0.33, 0.19, 0.0])
-    );
+    assert_relative_eq!(pip_tn93.freqs(), &frequencies!(&[0.22, 0.26, 0.33, 0.19]));
 }
 
 #[test]
@@ -924,11 +915,8 @@ fn dirty_tree_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(model: P
     assert_eq!(TreeSearchCost::cost(&cost_before), TreeSearchCost::cost(&c));
 
     // The likelihood should be the same if we rebuild from scratch
-    let model = PIPModel::<Q>::new(
-        &cost_before.freqs().as_slice()[..Q::n()],
-        &cost_before.model.params,
-    )
-    .unwrap();
+    let model =
+        PIPModel::<Q>::new(cost_before.freqs().as_slice(), &cost_before.model.params).unwrap();
     let c2 = setup_test_pip_cost(model);
     let logl2 = TreeSearchCost::cost(&c2);
     assert_eq!(logl2, TreeSearchCost::cost(&c2));
