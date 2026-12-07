@@ -277,7 +277,7 @@ fn k80_vs_phyml() {
 }
 
 #[test]
-fn hky_vs_phyml() {
+fn double_optimisation_doesnt_change_cost() {
     let fldr = Path::new("./data/sim");
     let info = PIB::with_attrs(fldr.join("GTR/gtr.fasta"), fldr.join("tree.newick"))
         .build()
@@ -293,8 +293,24 @@ fn hky_vs_phyml() {
     let o2 = ModelOptimiser::new(o.cost.clone(), FrequencyOptimisation::Empirical)
         .run()
         .unwrap();
+    assert_relative_eq!(o2.initial_cost, o.final_cost);
     assert_relative_eq!(o2.final_cost, o.final_cost);
     assert!(o2.iterations < 10);
+}
+
+#[test]
+fn hky_vs_phyml() {
+    let fldr = Path::new("./data/sim");
+    let info = PIB::with_attrs(fldr.join("GTR/gtr.fasta"), fldr.join("tree.newick"))
+        .build()
+        .unwrap();
+    let model = SubstModel::<HKY>::default();
+    let o = ModelOptimiser::new(
+        SCB::new(model, info.clone()).build().unwrap(),
+        FrequencyOptimisation::Empirical,
+    )
+    .run()
+    .unwrap();
 
     // Optimized parameters from PhyML
     let phyml_model =
