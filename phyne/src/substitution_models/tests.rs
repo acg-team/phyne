@@ -468,28 +468,28 @@ fn protein_correct_access() {
 }
 
 #[cfg(test)]
-fn protein_gap_access_template<Q: QMatrix>(model: SubstModel<Q>) {
+fn protein_wrong_access_template<Q: QMatrix>(model: SubstModel<Q>) {
     let index_gap = model.alphabet().index(&GAP);
     let index_l = model.alphabet().index(&b'L');
-    assert!(model.q()[(index_gap, index_l)].is_finite());
+    _ = model.q()[(index_gap, index_l)];
 }
 
 #[test]
 #[should_panic]
-fn protein_incorrect_access_wag() {
-    protein_gap_access_template(SubstModel::<WAG>::default());
+fn protein_wrong_access_wag() {
+    protein_wrong_access_template(SubstModel::<WAG>::default());
 }
 
 #[test]
 #[should_panic]
-fn protein_incorrect_access_hivb() {
-    protein_gap_access_template(SubstModel::<HIVB>::default());
+fn protein_wrong_access_hivb() {
+    protein_wrong_access_template(SubstModel::<HIVB>::default());
 }
 
 #[test]
 #[should_panic]
-fn protein_incorrect_access_blosum() {
-    protein_gap_access_template(SubstModel::<BLOSUM>::default());
+fn protein_wrong_access_blosum() {
+    protein_wrong_access_template(SubstModel::<BLOSUM>::default());
 }
 
 #[cfg(test)]
