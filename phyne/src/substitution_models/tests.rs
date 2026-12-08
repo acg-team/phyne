@@ -1499,3 +1499,36 @@ fn equal_freqs_protein() {
     equal_freqs_template::<HIVB>(&[]);
     equal_freqs_template::<BLOSUM>(&[]);
 }
+
+#[test]
+fn dna_likelihood_underflow() {
+    //fails for code without scaling
+
+    let n_taxa = 1024;
+    let mut nodes: Vec<String> = (0..n_taxa).map(|i| format!("T{i}:2.0")).collect();
+
+    // split nodes in half and connecting them until full tree is assembled
+    while nodes.len() > 1 {
+        nodes = nodes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[left, right]| format!("({left},{right}):2.0"))
+            .collect();
+    }
+
+    let tree = tree!(format!("{};", nodes[0]).as_str());
+
+    let seqs = Sequences::new_unchecked(
+        (0..n_taxa)
+            .map(|i| record!(format!("T{i}").as_str(), b"A"))
+            .collect(),
+    );
+
+    let info = MSA::from_aligned(seqs, tree).unwrap();
+    let jc69 = SubstModel::<JC69>::default();
+    let c = SCB::new(jc69, info).build().unwrap();
+    let logl = c.cost();
+
+    assert!(logl.is_finite());
+}
