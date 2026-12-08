@@ -488,6 +488,105 @@ mod private_tests {
         (best_logl, best_mapping, n_optimal)
     }
 
+    #[derive(Clone, Debug)]
+    struct IterationInfo {
+        iteration: usize,
+        node_id: String,
+        logl: f64,
+    }
+
+    fn load_precalculated_brute_force_maxes(
+        file_path: &std::path::Path,
+        iteration_info: &mut Vec<IterationInfo>,
+    ) {
+        let contents = match std::fs::read_to_string(file_path) {
+            Ok(contents) => contents,
+            Err(_) => {
+                println!(
+                    "Precalculated brute force maxes file not found at {file_path:?}. \
+                     Not loading any precalculated values."
+                );
+                return;
+            }
+        };
+        let rerun_hint = "Consider rerunning with recompute-brute-force-asr feature";
+        for line in contents.lines() {
+            let parts: Vec<&str> = line.trim().split(',').collect();
+            if parts.len() != 3 {
+                panic!(
+                    "Invalid line in precalculated brute force maxes file: {line}. \
+                     It should contain 3 ',' separated columns. {rerun_hint}"
+                );
+            }
+            let iteration = parts[0]
+                .parse::<usize>()
+                .expect("Could not parse iteration number. {rerun_hint}");
+            let node_id = parts[1].to_string();
+            let logl = parts[2]
+                .parse::<f64>()
+                .expect("Could not parse logl value. {rerun_hint}");
+            iteration_info.push(IterationInfo {
+                iteration,
+                node_id,
+                logl,
+            });
+        }
+    }
+
+    fn append_brute_force_max(path: &std::path::Path, iteration: usize, node: String, logl: f64) {
+        use std::io::Write;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("Could not open precalculated brute force maxes file");
+        let mut writer = std::io::BufWriter::new(file);
+        writeln!(writer, "{iteration},{node},{logl}")
+            .expect("Could not append brute force max to file");
+    }
+
+    fn delete_existing_brute_force_max_file(file_path: &std::path::Path) {
+        if file_path.exists() {
+            std::fs::remove_file(file_path)
+                .expect("Could not delete existing brute force max file");
+        }
+    }
+
+    fn calc_or_lookup_brute_force_max(
+        iteration: usize,
+        iteration_info: &[IterationInfo],
+        precalculated_file: &std::path::Path,
+        phylo: &PhyloInfo<MASA>,
+        model: &impl TransducerModel,
+        node: &NodeIdx,
+    ) -> f64 {
+        if iteration < iteration_info.len() {
+            let saved = &iteration_info[iteration];
+            let hint = "Consider rerunning with recompute-brute-force-asr feature";
+            assert_eq!(
+                saved.iteration, iteration,
+                "Mismatched iteration number in save file {precalculated_file:?} \
+                 at iteration {iteration}. {hint}"
+            );
+            assert_eq!(
+                saved.node_id,
+                phylo.tree.node(node).id,
+                "Mismatched node id in save file {precalculated_file:?} \
+                 at iteration {iteration}. {hint}"
+            );
+            saved.logl
+        } else {
+            let max = brute_force(phylo, model, node).0;
+            append_brute_force_max(
+                precalculated_file,
+                iteration,
+                phylo.tree.node(node).id.clone(),
+                max,
+            );
+            max
+        }
+    }
+
     fn check(model: impl TransducerModel, phylo: PhyloInfo<MASA>, node_id: &str) {
         let node = phylo.tree.by_id(node_id).idx;
         let _ = check_node(model, phylo, node);
@@ -832,6 +931,181 @@ mod private_tests {
              DP argmax == brute force in {n_dp_matches_brute}/{n_checks} cases \
              ({n_unique_optima} unique optima)",
             n_columns_total as f64 / n_datasets as f64
+        );
+    }
+
+    /// File-backed brute-force cache: reads precomputed maxima from
+    /// `data/transducer/reestimate/precalculated_brute_force_maxes.csv`,
+    /// recomputes and appends any missing values, and checks the DP against
+    /// them. Force a full recomputation with:
+    /// `cargo test --lib transducer --features recompute-brute-force-asr`
+    #[test]
+    #[cfg_attr(feature = "ci_coverage", ignore)]
+    fn transducer_reestimate_precalculated_brute_force() {
+        use crate::phylo_info::PhyloInfoBuilder;
+        use crate::transducer::TransducerIndelCostBuilder;
+
+        let dir = std::path::Path::new("data/transducer/reestimate");
+        let fa = dir.join("masa.fa");
+        let tree_file = dir.join("masa.full.treefile");
+        let mut phylo = PhyloInfoBuilder::with_attrs(fa, tree_file)
+            .build_with_ancestors()
+            .unwrap();
+        let model = TKF92Transducer::new(&[1.0, 1.1, 0.5]);
+        let precalculated_file = dir.join("precalculated_brute_force_maxes.csv");
+
+        if cfg!(feature = "recompute-brute-force-asr") {
+            delete_existing_brute_force_max_file(&precalculated_file);
+        }
+        let mut iteration_info = Vec::new();
+        load_precalculated_brute_force_maxes(&precalculated_file, &mut iteration_info);
+
+        let repeat = 5;
+        let nodes: Vec<NodeIdx> = phylo
+            .tree
+            .postorder()
+            .iter()
+            .filter(|node| matches!(node, NodeIdx::Internal(_)))
+            .copied()
+            .collect::<Vec<_>>()
+            .repeat(repeat);
+        let n_total = nodes.len();
+        let n_cached = iteration_info.len().min(n_total);
+        let mut n_computed = 0usize;
+
+        for (iteration, node) in nodes.into_iter().enumerate() {
+            let input = phylo.clone();
+            let brute_max = calc_or_lookup_brute_force_max(
+                iteration,
+                &iteration_info,
+                &precalculated_file,
+                &input,
+                &model,
+                &node,
+            );
+            if iteration >= iteration_info.len() {
+                n_computed += 1;
+            }
+
+            let before = TransducerIndelCostBuilder::new(model.clone(), input)
+                .build()
+                .logl();
+            let result = reestimate_node(&mut phylo, &model, &node).unwrap();
+            let after = TransducerIndelCostBuilder::new(model.clone(), phylo.clone())
+                .build()
+                .logl();
+
+            assert_relative_eq!(result.logl, brute_max, epsilon = 1e-8);
+            assert!(
+                after >= before - 1e-9,
+                "total logl decreased: {before} -> {after}"
+            );
+        }
+        println!(
+            "precalculated brute force maxes: {n_cached} cached, {n_computed} computed, \
+             {n_total} total"
+        );
+    }
+
+    #[derive(Clone, Copy, Debug, Default)]
+    struct ChangeCounts {
+        checks: usize,
+        assignment_changed: usize,
+        logl_changed: usize,
+    }
+
+    /// Counts how often re-estimation changes the assignment/logl, using only
+    /// the DP (cheap; no `2^n` brute force).
+    fn count_changes(
+        model: impl TransducerModel,
+        datasets: &[(std::path::PathBuf, std::path::PathBuf)],
+    ) -> ChangeCounts {
+        use crate::phylo_info::PhyloInfoBuilder;
+
+        let mut counts = ChangeCounts::default();
+        for (fa, tree) in datasets {
+            let phylo = PhyloInfoBuilder::with_attrs(fa, tree)
+                .build_with_ancestors()
+                .unwrap();
+            for node in phylo.tree.preorder() {
+                if matches!(node, NodeIdx::Leaf(_)) {
+                    continue;
+                }
+                let node = *node;
+                let original: Vec<bool> = phylo
+                    .msa
+                    .ancestral_map(&node)
+                    .iter()
+                    .map(Option::is_some)
+                    .collect();
+                let initial_logl = brute_force_objective(&phylo, &model, &node, &original);
+                let mut reestimated = phylo.clone();
+                let result = reestimate_node(&mut reestimated, &model, &node).unwrap();
+                let assignment: Vec<bool> = result.mapping.iter().map(Option::is_some).collect();
+                counts.checks += 1;
+                counts.assignment_changed += usize::from(original != assignment);
+                counts.logl_changed += usize::from((initial_logl - result.logl).abs() > 1e-9);
+            }
+        }
+        counts
+    }
+
+    /// Prints assignment/logl change counts for the datasets in
+    /// `TRANSDUCER_SIM_DIR` without running the brute force.
+    #[test]
+    #[ignore = "analysis; set TRANSDUCER_SIM_DIR"]
+    fn reestimate_assignment_change_counts() {
+        use std::path::Path;
+
+        let dir = std::env::var("TRANSDUCER_SIM_DIR").expect("set TRANSDUCER_SIM_DIR");
+        let dir = Path::new(&dir);
+        let mut datasets = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                let fa = path.join("sim.fa");
+                if fa.is_file() {
+                    datasets.push((fa, path.join("sim.full.treefile")));
+                }
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("fa") {
+                datasets.push((path.clone(), path.with_extension("full.treefile")));
+            }
+        }
+
+        let mut total = ChangeCounts::default();
+        let per_model = [
+            (
+                "TKF92",
+                count_changes(TKF92Transducer::new(&[1.0, 1.1, 0.5]), &datasets),
+            ),
+            (
+                "Alifritz FragmentAware",
+                count_changes(TKF92TransducerAlifritz::new(&[1.0, 1.1, 0.5]), &datasets),
+            ),
+            (
+                "Alifritz SeqLen",
+                count_changes(
+                    TKF92TransducerAlifritz::new_with_prior(&[1.0, 1.1, 0.5], TKF92Prior::SeqLen),
+                    &datasets,
+                ),
+            ),
+        ];
+        for (label, counts) in per_model {
+            println!(
+                "{label}: {}/{} assignments changed, {}/{} logls changed",
+                counts.assignment_changed, counts.checks, counts.logl_changed, counts.checks
+            );
+            total.checks += counts.checks;
+            total.assignment_changed += counts.assignment_changed;
+            total.logl_changed += counts.logl_changed;
+        }
+        println!(
+            "TOTAL ({} datasets): {}/{} assignments changed, {}/{} logls changed",
+            datasets.len(),
+            total.assignment_changed,
+            total.checks,
+            total.logl_changed,
+            total.checks
         );
     }
 
