@@ -22,7 +22,9 @@ use crate::alignment::AncestralAlignment;
 use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::FreqVector;
-use crate::transducer::{ln_path_score, Accum, PairMachine, PairState, TransducerModel};
+use crate::transducer::{
+    ln_path_score, Accum, PairMachine, PairState, ReestimateResult, TransducerModel,
+};
 use crate::tree::NodeIdx;
 use crate::tree::NodeIdx::{Internal, Leaf};
 use crate::tree::Tree;
@@ -68,7 +70,10 @@ impl TransducerModelInfo {
 
 /// Returns the lengths of the maximal runs of characters in `node`'s sequence,
 /// i.e. its observed fragmentation.
-fn fragment_lengths<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>, node: &NodeIdx) -> Vec<usize> {
+pub(crate) fn fragment_lengths<AA: AncestralAlignment>(
+    phylo: &PhyloInfo<AA>,
+    node: &NodeIdx,
+) -> Vec<usize> {
     let mut fragments = Vec::new();
     let mut run = 0usize;
     for site in 0..phylo.msa.len() {
@@ -160,10 +165,28 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
         let root_logl = self.model.ln_root_prior(&info.root_fragments);
         root_logl + info.ln_edge.iter().sum::<f64>()
     }
+
+    /// Re-estimates the ancestral sequence at `node` by Viterbi over the
+    /// alignment columns, using the single-node transducer DP.
+    ///
+    /// The returned log-likelihood is the conditional objective of `node`'s
+    /// incident edges (root prior plus the edges to the parent and children),
+    /// not the full tree log-likelihood. The MSA is updated in place and the
+    /// per-edge cache is invalidated.
+    pub fn reestimate_node(&mut self, node: &NodeIdx) -> crate::Result<ReestimateResult> {
+        let result =
+            crate::transducer::reestimate::reestimate_node(&mut self.phylo, &self.model, node)?;
+        self.info.borrow_mut().valid.clear();
+        Ok(result)
+    }
 }
 
 /// Returns whether `node` has a character at `site` in the alignment.
-fn has_char<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>, node: &NodeIdx, site: usize) -> bool {
+pub(crate) fn has_char<AA: AncestralAlignment>(
+    phylo: &PhyloInfo<AA>,
+    node: &NodeIdx,
+    site: usize,
+) -> bool {
     match node {
         Internal(_) => phylo.msa.ancestral_map(node)[site].is_some(),
         Leaf(_) => phylo.msa.leaf_map(node)[site].is_some(),

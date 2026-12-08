@@ -28,7 +28,24 @@ pub use dp::{ln_path_score, logsumexp, Accum};
 mod machine;
 pub use machine::{PairMachine, PairState};
 
+mod reestimate;
 pub mod tkf;
+pub use reestimate::ReestimateResult;
+
+/// How a model's root prior and edge normalizer decompose over a sequence.
+///
+/// Both are linear potentials: an empty sequence contributes `base`, the first
+/// character contributes `start`, and every further character contributes
+/// `step`. The two modes differ only in what counts as a "first character".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PotentialMode {
+    /// `start` is paid at the beginning of every run of characters (fragment),
+    /// `step` for every additional character in that run.
+    PerFragment,
+    /// `start` is paid once, for the very first character of the sequence,
+    /// `step` for every additional character regardless of gaps.
+    PerLength,
+}
 
 /// A pluggable evolutionary indel model represented as a conditionally-normalised
 /// pair transducer (a pair HMM that reads a parent sequence and emits a child
@@ -75,6 +92,17 @@ pub trait TransducerModel: Clone + Display {
     /// prior / ancestral edge.
     fn edge_normalizer(&self, _parent_fragments: &[usize]) -> f64 {
         0.0
+    }
+
+    /// How [`TransducerModel::ln_root_prior`] and
+    /// [`TransducerModel::edge_normalizer`] decompose over a sequence, used by
+    /// the single-node re-estimation DP to score a candidate sequence
+    /// incrementally.
+    ///
+    /// The default is [`PotentialMode::PerFragment`], which matches the
+    /// fragment-aware TKF92 priors.
+    fn potential_mode(&self) -> PotentialMode {
+        PotentialMode::PerFragment
     }
 }
 

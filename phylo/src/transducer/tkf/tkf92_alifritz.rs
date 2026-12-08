@@ -14,7 +14,7 @@
 use std::fmt::Display;
 
 use crate::likelihood::{ParamRange, PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE};
-use crate::transducer::{PairMachine, PairState, TransducerModel};
+use crate::transducer::{PairMachine, PairState, PotentialMode, TransducerModel};
 
 const DEFAULT_LAMBDA: f64 = 1.0;
 const DEFAULT_MU: f64 = 1.1;
@@ -159,6 +159,13 @@ impl TransducerModel for TKF92TransducerAlifritz {
             1 => (self.lambda() + f64::EPSILON, f64::MAX),
             2 => PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE,
             _ => panic!("invalid TKF92 parameter index: {idx}"),
+        }
+    }
+
+    fn potential_mode(&self) -> PotentialMode {
+        match self.prior {
+            TKF92Prior::FragmentAware => PotentialMode::PerFragment,
+            TKF92Prior::SeqLen => PotentialMode::PerLength,
         }
     }
 }
