@@ -1,77 +1,67 @@
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
-use phyne::evolutionary_models::EvoModel;
-use phyne::substitution_models::{SubstModel, BLOSUM, GTR, HIVB, HKY, JC69, K80, TN93, WAG};
 use std::hint::black_box;
+use std::time::Duration;
 
-// cargo bench --bench q_decomposition to run
+use criterion::measurement::Measurement;
+use criterion::{criterion_group, criterion_main, BenchmarkGroup, Criterion};
 
-fn decomposition_benchmark(c: &mut Criterion) {
-    let times = [0.001, 0.01, 0.05, 0.1, 0.5, 1.0, 2.0];
-    let mut group = c.benchmark_group("p_decomp");
+use phyne::evolutionary_models::EvoModel;
+use phyne::substitution_models::{
+    QMatrix, SubstModel, BLOSUM, GTR, HIVB, HKY, JC69, K80, TN93, WAG,
+};
 
-    let model = SubstModel::<WAG>::default();
-    let name = "WAG";
-    for t in times {
-        group.bench_with_input(BenchmarkId::new(name, t), &t, |b, &t| {
-            b.iter(|| model.p(black_box(t)));
+mod helpers;
+
+// To save a benchmark baseline, use:
+// cargo bench --bench q_decomposition -- --save-baseline "no_decomposition"
+// To compare with the saved baseline, use:
+// cargo bench --bench q_decomposition -- --baseline "no_decomposition"
+// To run the benchmark normally, use:
+// cargo bench --bench q_decomposition
+
+const TIMES: [f64; 7] = [0.001, 0.01, 0.05, 0.1, 0.5, 1.0, 2.0];
+
+/// Benchmarks the computation of the substitution probability matrix for model `Q`, registering
+/// a single benchmark in `group` under `name` that computes it for all of [`TIMES`] per iteration.
+fn bench_q_decomposition<Q: QMatrix + Default, M: Measurement>(
+    group: &mut BenchmarkGroup<M>,
+    name: &str,
+) {
+    let model = SubstModel::<Q>::default();
+    group.bench_function(name, |b| {
+        b.iter(|| {
+            for t in TIMES {
+                black_box(model.p(black_box(t)));
+            }
         });
-    }
-
-    let model = SubstModel::<HIVB>::default();
-    let name = "HIVB";
-    for t in times {
-        group.bench_with_input(BenchmarkId::new(name, t), &t, |b, &t| {
-            b.iter(|| model.p(black_box(t)));
-        });
-    }
-
-    let model = SubstModel::<BLOSUM>::default();
-    let name = "BLOSUM";
-    for t in times {
-        group.bench_with_input(BenchmarkId::new(name, t), &t, |b, &t| {
-            b.iter(|| model.p(black_box(t)));
-        });
-    }
-    let model = SubstModel::<GTR>::default();
-    let name = "GTR";
-    for t in times {
-        group.bench_with_input(BenchmarkId::new(name, t), &t, |b, &t| {
-            b.iter(|| model.p(black_box(t)));
-        });
-    }
-
-    let model = SubstModel::<TN93>::default();
-    let name = "TN93";
-    for t in times {
-        group.bench_with_input(BenchmarkId::new(name, t), &t, |b, &t| {
-            b.iter(|| model.p(black_box(t)));
-        });
-    }
-
-    let model = SubstModel::<HKY>::default();
-    let name = "HKY";
-    for t in times {
-        group.bench_with_input(BenchmarkId::new(name, t), &t, |b, &t| {
-            b.iter(|| model.p(black_box(t)));
-        });
-    }
-
-    let model = SubstModel::<K80>::default();
-    let name = "K80";
-    for t in times {
-        group.bench_with_input(BenchmarkId::new(name, t), &t, |b, &t| {
-            b.iter(|| model.p(black_box(t)));
-        });
-    }
-
-    let model = SubstModel::<JC69>::default();
-    let name = "JC69";
-    for t in times {
-        group.bench_with_input(BenchmarkId::new(name, t), &t, |b, &t| {
-            b.iter(|| model.p(black_box(t)));
-        });
-    }
+    });
 }
 
-criterion_group!(bench_decomp, decomposition_benchmark);
-criterion_main!(bench_decomp);
+fn decomposition_dna(c: &mut Criterion) {
+    let mut group = c.benchmark_group("q_decomp DNA");
+    bench_q_decomposition::<GTR, _>(&mut group, "GTR");
+    bench_q_decomposition::<TN93, _>(&mut group, "TN93");
+    bench_q_decomposition::<HKY, _>(&mut group, "HKY");
+    bench_q_decomposition::<K80, _>(&mut group, "K80");
+    bench_q_decomposition::<JC69, _>(&mut group, "JC69");
+    group.finish();
+}
+
+fn decomposition_protein(c: &mut Criterion) {
+    let mut group = c.benchmark_group("q_decomp protein");
+    bench_q_decomposition::<WAG, _>(&mut group, "WAG");
+    bench_q_decomposition::<HIVB, _>(&mut group, "HIVB");
+    bench_q_decomposition::<BLOSUM, _>(&mut group, "BLOSUM");
+    group.finish();
+}
+
+criterion_group! {
+name = dna;
+config = helpers::setup_suite().measurement_time(Duration::from_secs(15));
+targets = decomposition_dna,
+}
+criterion_group! {
+name = protein;
+config = helpers::setup_suite().measurement_time(Duration::from_secs(15));
+targets = decomposition_protein,
+}
+criterion_main!(protein, dna);
