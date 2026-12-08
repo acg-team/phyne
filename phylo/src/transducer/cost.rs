@@ -74,7 +74,7 @@ pub(crate) fn fragment_lengths<AA: AncestralAlignment>(
     phylo: &PhyloInfo<AA>,
     node: &NodeIdx,
 ) -> Vec<usize> {
-    let mut fragments = Vec::new();
+    let mut fragments = Vec::with_capacity(phylo.msa.len().div_ceil(2));
     let mut run = 0usize;
     for site in 0..phylo.msa.len() {
         if has_char(phylo, node, site) {

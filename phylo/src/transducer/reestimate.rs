@@ -152,7 +152,7 @@ impl NodeContext {
         let n_columns = phylo.msa.len();
         let is_root = node == &tree.root;
 
-        let mut edges = Vec::new();
+        let mut edges = Vec::with_capacity(tree.children(node).len() + usize::from(!is_root));
         if !is_root {
             let parent = tree.parent(node).expect("non-root node has a parent");
             edges.push(IncidentEdge {
@@ -488,7 +488,7 @@ mod private_tests {
     }
 
     fn fragments_from_assignment(assignment: &FixedBitSet) -> Vec<usize> {
-        let mut fragments = Vec::new();
+        let mut fragments = Vec::with_capacity(assignment.len().div_ceil(2));
         let mut run = 0usize;
         for site in 0..assignment.len() {
             if assignment.contains(site) {
@@ -529,11 +529,13 @@ mod private_tests {
     }
 
     fn neighbours<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>, node: &NodeIdx) -> Vec<NodeIdx> {
-        let mut neighbours = Vec::new();
-        if let Some(parent) = phylo.tree.parent(node) {
+        let children = phylo.tree.children(node);
+        let parent = phylo.tree.parent(node);
+        let mut neighbours = Vec::with_capacity(children.len() + usize::from(parent.is_some()));
+        if let Some(parent) = parent {
             neighbours.push(parent);
         }
-        neighbours.extend(phylo.tree.children(node).iter().copied());
+        neighbours.extend(children.iter().copied());
         neighbours
     }
 
@@ -573,7 +575,7 @@ mod private_tests {
         let k_children = tree.children(node).len();
         total -= (k_children as f64) * model.edge_normalizer(&fragments);
 
-        let mut edges = Vec::new();
+        let mut edges = Vec::with_capacity(tree.children(node).len() + usize::from(!is_root));
         if !is_root {
             edges.push((tree.parent(node).unwrap(), *node, tree.node(node).blen));
         }
@@ -583,7 +585,7 @@ mod private_tests {
 
         for (parent, child, blen) in edges {
             let machine = model.machine(blen);
-            let mut columns = Vec::new();
+            let mut columns = Vec::with_capacity(assignment.len());
             for site in 0..assignment.len() {
                 let has_char = assignment.contains(site);
                 let parent_has_char = if &parent == node {
@@ -658,9 +660,11 @@ mod private_tests {
                 return;
             }
         };
+        iteration_info.reserve(contents.lines().count());
         let rerun_hint = "Consider rerunning with recompute-brute-force-asr feature";
         for line in contents.lines() {
-            let parts: Vec<&str> = line.trim().split(',').collect();
+            let mut parts = Vec::with_capacity(3);
+            parts.extend(line.trim().split(','));
             if parts.len() != 3 {
                 panic!(
                     "Invalid line in precalculated brute force maxes file: {line}. \
