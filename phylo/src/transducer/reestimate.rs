@@ -17,6 +17,8 @@
 //! which two or more of its adjacent nodes (parent and children) have a
 //! character.
 
+use fixedbitset::FixedBitSet;
+
 use crate::alignment::{AncestralAlignment, Mapping};
 use crate::phylo_info::PhyloInfo;
 use crate::transducer::{PairMachine, PairState, PotentialMode, TransducerModel};
@@ -127,9 +129,9 @@ struct IncidentEdge {
 /// is constant across alignment columns.
 struct NodeContext {
     edges: Vec<IncidentEdge>,
-    /// `neighbour_has[edge][column]`: whether the fixed neighbour of `edge` has
-    /// a character in that column.
-    neighbour_has: Vec<Vec<bool>>,
+    /// `neighbour_has[edge]`: columns in which the fixed neighbour of `edge` has
+    /// a character.
+    neighbour_has: Vec<FixedBitSet>,
     /// Number of adjacent nodes with a character in each column (Dollo rule).
     adjacent_count: Vec<usize>,
     /// Root prior (root only) and child-edge normalisers.
@@ -170,16 +172,25 @@ impl NodeContext {
             bail!(AncestralAlignment, "node {node} has no incident edges");
         }
 
-        let neighbour_has: Vec<Vec<bool>> = edges
+        let neighbour_has: Vec<FixedBitSet> = edges
             .iter()
             .map(|edge| {
-                (0..n_columns)
-                    .map(|site| crate::transducer::cost::has_char(phylo, &edge.neighbor, site))
-                    .collect()
+                let mut bits = FixedBitSet::with_capacity(n_columns);
+                for site in 0..n_columns {
+                    if crate::transducer::cost::has_char(phylo, &edge.neighbor, site) {
+                        bits.insert(site);
+                    }
+                }
+                bits
             })
             .collect();
         let adjacent_count: Vec<usize> = (0..n_columns)
-            .map(|site| neighbour_has.iter().filter(|has| has[site]).count())
+            .map(|site| {
+                neighbour_has
+                    .iter()
+                    .filter(|has| has.contains(site))
+                    .count()
+            })
             .collect();
 
         let potential = node_potential(model, is_root, tree.children(node).len());
@@ -264,7 +275,7 @@ fn transition(
     let mut score = 0.0;
     let mut new_machine_states = machine_states.to_vec();
     for (edge_idx, edge) in context.edges.iter().enumerate() {
-        let neighbor_has_char = context.neighbour_has[edge_idx][site];
+        let neighbor_has_char = context.neighbour_has[edge_idx].contains(site);
         let (parent_has_char, child_has_char) = if edge.v_is_parent {
             (v_has_char, neighbor_has_char)
         } else {
@@ -368,12 +379,14 @@ fn backtrack(
     back: &[(u32, bool)],
     best_state: usize,
     n_columns: usize,
-) -> Vec<bool> {
-    let mut has_char = vec![false; n_columns];
+) -> FixedBitSet {
+    let mut has_char = FixedBitSet::with_capacity(n_columns);
     let mut state = best_state;
     for site in (0..n_columns).rev() {
         let (prev_state, chosen_v_has_char) = back[site * space.len() + state];
-        has_char[site] = chosen_v_has_char;
+        if chosen_v_has_char {
+            has_char.insert(site);
+        }
         state = prev_state as usize;
     }
     has_char
@@ -385,7 +398,7 @@ fn viterbi(
     context: &NodeContext,
     space: &StateSpace,
     n_columns: usize,
-) -> Option<(f64, Vec<bool>)> {
+) -> Option<(f64, FixedBitSet)> {
     let mut prev = vec![f64::NEG_INFINITY; space.len()];
     prev[space.initial_state()] = 0.0;
     let mut back = vec![(u32::MAX, false); n_columns * space.len()];
@@ -401,11 +414,11 @@ fn viterbi(
 }
 
 /// Converts a per-column presence pattern into an ancestral [`Mapping`].
-fn mapping_from_presence(has_char: &[bool]) -> Mapping {
+fn mapping_from_presence(has_char: &FixedBitSet) -> Mapping {
     let mut mapping = Vec::with_capacity(has_char.len());
     let mut next_position = 0usize;
-    for &has_char in has_char {
-        if has_char {
+    for site in 0..has_char.len() {
+        if has_char.contains(site) {
             mapping.push(Some(next_position));
             next_position += 1;
         } else {
@@ -474,11 +487,11 @@ mod private_tests {
         PhyloInfo { msa, tree }
     }
 
-    fn fragments_from_assignment(assignment: &[bool]) -> Vec<usize> {
+    fn fragments_from_assignment(assignment: &FixedBitSet) -> Vec<usize> {
         let mut fragments = Vec::new();
         let mut run = 0usize;
-        for &has_char in assignment {
-            if has_char {
+        for site in 0..assignment.len() {
+            if assignment.contains(site) {
                 run += 1;
             } else if run > 0 {
                 fragments.push(run);
@@ -491,11 +504,11 @@ mod private_tests {
         fragments
     }
 
-    fn mapping_from_assignment(assignment: &[bool]) -> Mapping {
+    fn mapping_from_assignment(assignment: &FixedBitSet) -> Mapping {
         let mut mapping = Vec::with_capacity(assignment.len());
         let mut next_position = 0usize;
-        for &has_char in assignment {
-            if has_char {
+        for site in 0..assignment.len() {
+            if assignment.contains(site) {
                 mapping.push(Some(next_position));
                 next_position += 1;
             } else {
@@ -503,6 +516,16 @@ mod private_tests {
             }
         }
         mapping
+    }
+
+    fn bitset_from_mapping(mapping: &Mapping) -> FixedBitSet {
+        let mut bits = FixedBitSet::with_capacity(mapping.len());
+        for (site, position) in mapping.iter().enumerate() {
+            if position.is_some() {
+                bits.insert(site);
+            }
+        }
+        bits
     }
 
     fn neighbours<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>, node: &NodeIdx) -> Vec<NodeIdx> {
@@ -517,11 +540,11 @@ mod private_tests {
     fn is_dollo_feasible<AA: AncestralAlignment>(
         phylo: &PhyloInfo<AA>,
         node: &NodeIdx,
-        assignment: &[bool],
+        assignment: &FixedBitSet,
     ) -> bool {
         let neighbours = neighbours(phylo, node);
-        for (site, &has_char) in assignment.iter().enumerate() {
-            if !has_char {
+        for site in 0..assignment.len() {
+            if !assignment.contains(site) {
                 let adjacent_chars = neighbours
                     .iter()
                     .filter(|neighbor| crate::transducer::cost::has_char(phylo, neighbor, site))
@@ -538,7 +561,7 @@ mod private_tests {
         phylo: &PhyloInfo<AA>,
         model: &impl TransducerModel,
         node: &NodeIdx,
-        assignment: &[bool],
+        assignment: &FixedBitSet,
     ) -> f64 {
         let tree = &phylo.tree;
         let is_root = node == &tree.root;
@@ -561,7 +584,8 @@ mod private_tests {
         for (parent, child, blen) in edges {
             let machine = model.machine(blen);
             let mut columns = Vec::new();
-            for (site, &has_char) in assignment.iter().enumerate() {
+            for site in 0..assignment.len() {
+                let has_char = assignment.contains(site);
                 let parent_has_char = if &parent == node {
                     has_char
                 } else {
@@ -592,8 +616,12 @@ mod private_tests {
         let mut best_mapping = vec![None; n_columns];
         let mut n_optimal = 0usize;
         for mask in 0..(1u64 << n_columns) {
-            let assignment: Vec<bool> =
-                (0..n_columns).map(|site| (mask >> site) & 1 == 1).collect();
+            let mut assignment = FixedBitSet::with_capacity(n_columns);
+            for site in 0..n_columns {
+                if (mask >> site) & 1 == 1 {
+                    assignment.insert(site);
+                }
+            }
             if !is_dollo_feasible(phylo, node, &assignment) {
                 continue;
             }
@@ -728,12 +756,7 @@ mod private_tests {
         phylo: PhyloInfo<MASA>,
         node: NodeIdx,
     ) -> CheckOutcome {
-        let original_assignment: Vec<bool> = phylo
-            .msa
-            .ancestral_map(&node)
-            .iter()
-            .map(Option::is_some)
-            .collect();
+        let original_assignment = bitset_from_mapping(phylo.msa.ancestral_map(&node));
         let input_feasible = is_dollo_feasible(&phylo, &node, &original_assignment);
         let initial_logl = brute_force_objective(&phylo, &model, &node, &original_assignment);
         let (brute_logl, brute_mapping, n_optimal) = brute_force(&phylo, &model, &node);
@@ -742,7 +765,7 @@ mod private_tests {
         let result = reestimate_node(&mut reestimated, &model, &node).unwrap();
 
         assert_relative_eq!(result.logl, brute_logl, epsilon = 1e-8);
-        let assignment: Vec<bool> = result.mapping.iter().map(Option::is_some).collect();
+        let assignment = bitset_from_mapping(&result.mapping);
         assert!(
             is_dollo_feasible(&phylo, &node, &assignment),
             "DP assignment violates Dollo: {assignment:?}"
@@ -753,15 +776,7 @@ mod private_tests {
         assert_eq!(reestimated.msa.ancestral_map(&node), &result.mapping);
         // Sanity: the brute-force mapping is also optimal.
         assert_relative_eq!(
-            brute_force_objective(
-                &phylo,
-                &model,
-                &node,
-                &brute_mapping
-                    .iter()
-                    .map(Option::is_some)
-                    .collect::<Vec<_>>(),
-            ),
+            brute_force_objective(&phylo, &model, &node, &bitset_from_mapping(&brute_mapping)),
             brute_logl,
             epsilon = 1e-8
         );
@@ -1153,16 +1168,11 @@ mod private_tests {
                     continue;
                 }
                 let node = *node;
-                let original: Vec<bool> = phylo
-                    .msa
-                    .ancestral_map(&node)
-                    .iter()
-                    .map(Option::is_some)
-                    .collect();
+                let original = bitset_from_mapping(phylo.msa.ancestral_map(&node));
                 let initial_logl = brute_force_objective(&phylo, &model, &node, &original);
                 let mut reestimated = phylo.clone();
                 let result = reestimate_node(&mut reestimated, &model, &node).unwrap();
-                let assignment: Vec<bool> = result.mapping.iter().map(Option::is_some).collect();
+                let assignment = bitset_from_mapping(&result.mapping);
                 counts.checks += 1;
                 counts.assignment_changed += usize::from(original != assignment);
                 counts.logl_changed += usize::from((initial_logl - result.logl).abs() > 1e-9);
