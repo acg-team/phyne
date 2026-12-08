@@ -123,152 +123,229 @@ struct IncidentEdge {
     machine: PairMachine,
 }
 
-fn encode_state(machine_states: &[usize], v_has_char: bool, any_char_yet: bool) -> usize {
-    let mut tuple = 0usize;
-    for &state in machine_states {
-        tuple = tuple * N_MACHINE_STATES + state;
-    }
-    (tuple * 2 + usize::from(v_has_char)) * 2 + usize::from(any_char_yet)
+/// Everything about the local neighbourhood of the node being re-estimated that
+/// is constant across alignment columns.
+struct NodeContext {
+    edges: Vec<IncidentEdge>,
+    /// `neighbour_has[edge][column]`: whether the fixed neighbour of `edge` has
+    /// a character in that column.
+    neighbour_has: Vec<Vec<bool>>,
+    /// Number of adjacent nodes with a character in each column (Dollo rule).
+    adjacent_count: Vec<usize>,
+    /// Root prior (root only) and child-edge normalisers.
+    potential: Potential,
 }
 
-fn decode_state(state: usize, n_edges: usize) -> (Vec<usize>, bool, bool) {
-    let any_char_yet = state % 2 == 1;
-    let mut rest = state / 2;
-    let v_has_char = rest % 2 == 1;
-    rest /= 2;
-    let mut machine_states = vec![0usize; n_edges];
-    for slot in machine_states.iter_mut().rev() {
-        *slot = rest % N_MACHINE_STATES;
-        rest /= N_MACHINE_STATES;
+impl NodeContext {
+    fn new<T: TransducerModel, AA: AncestralAlignment>(
+        phylo: &PhyloInfo<AA>,
+        model: &T,
+        node: &NodeIdx,
+    ) -> Result<Self> {
+        if let NodeIdx::Leaf(_) = node {
+            bail!(AncestralAlignment, "cannot re-estimate a leaf node: {node}");
+        }
+
+        let tree = &phylo.tree;
+        let n_columns = phylo.msa.len();
+        let is_root = node == &tree.root;
+
+        let mut edges = Vec::new();
+        if !is_root {
+            let parent = tree.parent(node).expect("non-root node has a parent");
+            edges.push(IncidentEdge {
+                neighbor: parent,
+                v_is_parent: false,
+                machine: model.machine(tree.node(node).blen),
+            });
+        }
+        for child in tree.children(node) {
+            edges.push(IncidentEdge {
+                neighbor: *child,
+                v_is_parent: true,
+                machine: model.machine(tree.node(child).blen),
+            });
+        }
+        if edges.is_empty() {
+            bail!(AncestralAlignment, "node {node} has no incident edges");
+        }
+
+        let neighbour_has: Vec<Vec<bool>> = edges
+            .iter()
+            .map(|edge| {
+                (0..n_columns)
+                    .map(|site| crate::transducer::cost::has_char(phylo, &edge.neighbor, site))
+                    .collect()
+            })
+            .collect();
+        let adjacent_count: Vec<usize> = (0..n_columns)
+            .map(|site| neighbour_has.iter().filter(|has| has[site]).count())
+            .collect();
+
+        let potential = node_potential(model, is_root, tree.children(node).len());
+
+        Ok(Self {
+            edges,
+            neighbour_has,
+            adjacent_count,
+            potential,
+        })
     }
-    (machine_states, v_has_char, any_char_yet)
+
+    fn n_edges(&self) -> usize {
+        self.edges.len()
+    }
 }
 
-/// Re-estimates the ancestral sequence at `node` and updates the MSA in place.
-pub(crate) fn reestimate_node<T: TransducerModel, AA: AncestralAlignment>(
-    phylo: &mut PhyloInfo<AA>,
-    model: &T,
-    node: &NodeIdx,
-) -> Result<ReestimateResult> {
-    if let NodeIdx::Leaf(_) = node {
-        bail!(AncestralAlignment, "cannot re-estimate a leaf node: {node}");
-    }
-
-    let tree = &phylo.tree;
-    let n_columns = phylo.msa.len();
-    let is_root = node == &tree.root;
-
-    let mut edges = Vec::new();
-    if !is_root {
-        let parent = tree.parent(node).expect("non-root node has a parent");
-        edges.push(IncidentEdge {
-            neighbor: parent,
-            v_is_parent: false,
-            machine: model.machine(tree.node(node).blen),
-        });
-    }
-    for child in tree.children(node) {
-        edges.push(IncidentEdge {
-            neighbor: *child,
-            v_is_parent: true,
-            machine: model.machine(tree.node(child).blen),
-        });
-    }
-    if edges.is_empty() {
-        bail!(AncestralAlignment, "node {node} has no incident edges");
-    }
-
-    let k_children = tree.children(node).len();
+/// Linear potential of the node's root prior (root only) and child-edge
+/// normalisers.
+fn node_potential<T: TransducerModel>(model: &T, is_root: bool, k_children: usize) -> Potential {
     let mode = model.potential_mode();
     let mut potential = Potential::zero(mode);
     if is_root {
         potential = potential.add(Potential::from_fn(|f| model.ln_root_prior(f), mode));
     }
-    potential = potential
-        .add(Potential::from_fn(|f| model.edge_normalizer(f), mode).scale(-(k_children as f64)));
+    potential
+        .add(Potential::from_fn(|f| model.edge_normalizer(f), mode).scale(-(k_children as f64)))
+}
 
-    let neighbour_has: Vec<Vec<bool>> = edges
-        .iter()
-        .map(|edge| {
-            (0..n_columns)
-                .map(|site| crate::transducer::cost::has_char(phylo, &edge.neighbor, site))
-                .collect()
-        })
-        .collect();
-    let adjacent_count: Vec<usize> = (0..n_columns)
-        .map(|site| neighbour_has.iter().filter(|has| has[site]).count())
-        .collect();
+/// Encoding of the DP state: one pair-machine state per incident edge, plus
+/// `v_has_char` and `any_char_yet`.
+struct StateSpace {
+    n_edges: usize,
+}
 
-    let n_edges = edges.len();
-    let state_count = N_MACHINE_STATES.pow(n_edges as u32) * 4;
-    let initial_state = encode_state(&vec![NOT_STARTED; n_edges], false, false);
-    let mut prev = vec![f64::NEG_INFINITY; state_count];
-    prev[initial_state] = 0.0;
-    let mut back: Vec<(u32, bool)> = vec![(u32::MAX, false); n_columns * state_count];
-
-    for site in 0..n_columns {
-        let mut next = vec![f64::NEG_INFINITY; state_count];
-        for (prev_state, &prev_score) in prev.iter().enumerate() {
-            if prev_score == f64::NEG_INFINITY {
-                continue;
-            }
-            let (machine_states, prev_has_char, any_char_yet) = decode_state(prev_state, n_edges);
-            for v_has_char in [false, true] {
-                if !v_has_char && adjacent_count[site] >= 2 {
-                    continue;
-                }
-                let mut score = prev_score;
-                let mut new_machine_states = machine_states.clone();
-                let mut valid = true;
-                for (edge_idx, edge) in edges.iter().enumerate() {
-                    let neighbor_has_char = neighbour_has[edge_idx][site];
-                    let (parent_has_char, child_has_char) = if edge.v_is_parent {
-                        (v_has_char, neighbor_has_char)
-                    } else {
-                        (neighbor_has_char, v_has_char)
-                    };
-                    let Some(pair_state) =
-                        PairState::from_presence(parent_has_char, child_has_char)
-                    else {
-                        continue;
-                    };
-                    let state_idx = pair_state as usize;
-                    let weight = if machine_states[edge_idx] == NOT_STARTED {
-                        edge.machine.ln_start(state_idx)
-                    } else {
-                        edge.machine.ln_trans(machine_states[edge_idx], state_idx)
-                    };
-                    if weight == f64::NEG_INFINITY {
-                        valid = false;
-                        break;
-                    }
-                    score += weight;
-                    new_machine_states[edge_idx] = state_idx;
-                }
-                if !valid {
-                    continue;
-                }
-                let any_char_cur = any_char_yet || v_has_char;
-                score += potential.increment(prev_has_char, v_has_char, any_char_yet);
-                let next_state = encode_state(&new_machine_states, v_has_char, any_char_cur);
-                if score > next[next_state] {
-                    next[next_state] = score;
-                    back[site * state_count + next_state] = (prev_state as u32, v_has_char);
-                }
-            }
-        }
-        prev = next;
+impl StateSpace {
+    fn new(n_edges: usize) -> Self {
+        Self { n_edges }
     }
 
+    fn len(&self) -> usize {
+        N_MACHINE_STATES.pow(self.n_edges as u32) * 4
+    }
+
+    fn initial_state(&self) -> usize {
+        self.encode(&vec![NOT_STARTED; self.n_edges], false, false)
+    }
+
+    fn encode(&self, machine_states: &[usize], v_has_char: bool, any_char_yet: bool) -> usize {
+        let mut tuple = 0usize;
+        for &state in machine_states {
+            tuple = tuple * N_MACHINE_STATES + state;
+        }
+        (tuple * 2 + usize::from(v_has_char)) * 2 + usize::from(any_char_yet)
+    }
+
+    fn decode(&self, state: usize) -> (Vec<usize>, bool, bool) {
+        let any_char_yet = state % 2 == 1;
+        let mut rest = state / 2;
+        let v_has_char = rest % 2 == 1;
+        rest /= 2;
+        let mut machine_states = vec![0usize; self.n_edges];
+        for slot in machine_states.iter_mut().rev() {
+            *slot = rest % N_MACHINE_STATES;
+            rest /= N_MACHINE_STATES;
+        }
+        (machine_states, v_has_char, any_char_yet)
+    }
+}
+
+/// Incremental score and next state of one Viterbi move, or `None` if a
+/// required machine transition is forbidden.
+fn transition(
+    context: &NodeContext,
+    space: &StateSpace,
+    site: usize,
+    machine_states: &[usize],
+    prev_has_char: bool,
+    any_char_yet: bool,
+    v_has_char: bool,
+) -> Option<(f64, usize)> {
+    let mut score = 0.0;
+    let mut new_machine_states = machine_states.to_vec();
+    for (edge_idx, edge) in context.edges.iter().enumerate() {
+        let neighbor_has_char = context.neighbour_has[edge_idx][site];
+        let (parent_has_char, child_has_char) = if edge.v_is_parent {
+            (v_has_char, neighbor_has_char)
+        } else {
+            (neighbor_has_char, v_has_char)
+        };
+        let Some(pair_state) = PairState::from_presence(parent_has_char, child_has_char) else {
+            continue;
+        };
+        let state_idx = pair_state as usize;
+        let weight = if machine_states[edge_idx] == NOT_STARTED {
+            edge.machine.ln_start(state_idx)
+        } else {
+            edge.machine.ln_trans(machine_states[edge_idx], state_idx)
+        };
+        if weight == f64::NEG_INFINITY {
+            return None;
+        }
+        score += weight;
+        new_machine_states[edge_idx] = state_idx;
+    }
+    score += context
+        .potential
+        .increment(prev_has_char, v_has_char, any_char_yet);
+    let any_char_cur = any_char_yet || v_has_char;
+    Some((
+        score,
+        space.encode(&new_machine_states, v_has_char, any_char_cur),
+    ))
+}
+
+/// Runs one Viterbi column, filling `next` and the backpointers for `site`.
+fn viterbi_step(
+    context: &NodeContext,
+    space: &StateSpace,
+    site: usize,
+    prev: &[f64],
+    next: &mut [f64],
+    back: &mut [(u32, bool)],
+) {
+    for (prev_state, &prev_score) in prev.iter().enumerate() {
+        if prev_score == f64::NEG_INFINITY {
+            continue;
+        }
+        let (machine_states, prev_has_char, any_char_yet) = space.decode(prev_state);
+        for v_has_char in [false, true] {
+            // Dollo: a gap is forbidden between two adjacent characters.
+            if !v_has_char && context.adjacent_count[site] >= 2 {
+                continue;
+            }
+            let Some((increment, next_state)) = transition(
+                context,
+                space,
+                site,
+                &machine_states,
+                prev_has_char,
+                any_char_yet,
+                v_has_char,
+            ) else {
+                continue;
+            };
+            let total = prev_score + increment;
+            if total > next[next_state] {
+                next[next_state] = total;
+                back[site * space.len() + next_state] = (prev_state as u32, v_has_char);
+            }
+        }
+    }
+}
+
+/// Adds the per-edge end weights and the potential base to every final state,
+/// returning the best score and state.
+fn finalize(context: &NodeContext, space: &StateSpace, scores: &[f64]) -> Option<(f64, usize)> {
     let mut best_score = f64::NEG_INFINITY;
     let mut best_state = usize::MAX;
-    for (state, &score) in prev.iter().enumerate() {
+    for (state, &score) in scores.iter().enumerate() {
         if score == f64::NEG_INFINITY {
             continue;
         }
-        let (machine_states, _, _) = decode_state(state, n_edges);
-        let mut total = score + potential.base;
-        for (edge_idx, edge) in edges.iter().enumerate() {
+        let (machine_states, _, _) = space.decode(state);
+        let mut total = score + context.potential.base;
+        for (edge_idx, edge) in context.edges.iter().enumerate() {
             let machine_state = machine_states[edge_idx];
             total += if machine_state == NOT_STARTED {
                 edge.machine.ln_start_to_end()
@@ -281,37 +358,81 @@ pub(crate) fn reestimate_node<T: TransducerModel, AA: AncestralAlignment>(
             best_state = state;
         }
     }
-    if best_state == usize::MAX {
-        bail!(
-            AncestralAlignment,
-            "no valid re-estimation path for node {node}"
-        );
-    }
+    (best_state != usize::MAX).then_some((best_score, best_state))
+}
 
-    let mut has_char_per_column = vec![false; n_columns];
+/// Follows the backpointers from `best_state` to recover `v`'s presence bit per
+/// column.
+fn backtrack(
+    space: &StateSpace,
+    back: &[(u32, bool)],
+    best_state: usize,
+    n_columns: usize,
+) -> Vec<bool> {
+    let mut has_char = vec![false; n_columns];
     let mut state = best_state;
     for site in (0..n_columns).rev() {
-        let (prev_state, chosen_v_has_char) = back[site * state_count + state];
-        has_char_per_column[site] = chosen_v_has_char;
+        let (prev_state, chosen_v_has_char) = back[site * space.len() + state];
+        has_char[site] = chosen_v_has_char;
         state = prev_state as usize;
     }
+    has_char
+}
 
-    let mut mapping = Vec::with_capacity(n_columns);
+/// Runs the Viterbi DP over all columns, returning the best score and `v`'s
+/// presence bit per column.
+fn viterbi(
+    context: &NodeContext,
+    space: &StateSpace,
+    n_columns: usize,
+) -> Option<(f64, Vec<bool>)> {
+    let mut prev = vec![f64::NEG_INFINITY; space.len()];
+    prev[space.initial_state()] = 0.0;
+    let mut back = vec![(u32::MAX, false); n_columns * space.len()];
+
+    for site in 0..n_columns {
+        let mut next = vec![f64::NEG_INFINITY; space.len()];
+        viterbi_step(context, space, site, &prev, &mut next, &mut back);
+        prev = next;
+    }
+
+    let (best_score, best_state) = finalize(context, space, &prev)?;
+    Some((best_score, backtrack(space, &back, best_state, n_columns)))
+}
+
+/// Converts a per-column presence pattern into an ancestral [`Mapping`].
+fn mapping_from_presence(has_char: &[bool]) -> Mapping {
+    let mut mapping = Vec::with_capacity(has_char.len());
     let mut next_position = 0usize;
-    for has_char in &has_char_per_column {
-        if *has_char {
+    for &has_char in has_char {
+        if has_char {
             mapping.push(Some(next_position));
             next_position += 1;
         } else {
             mapping.push(None);
         }
     }
-    phylo.msa.update_ancestral_map(node, mapping.clone())?;
+    mapping
+}
 
-    Ok(ReestimateResult {
-        logl: best_score,
-        mapping,
-    })
+/// Re-estimates the ancestral sequence at `node` and updates the MSA in place.
+pub(crate) fn reestimate_node<T: TransducerModel, AA: AncestralAlignment>(
+    phylo: &mut PhyloInfo<AA>,
+    model: &T,
+    node: &NodeIdx,
+) -> Result<ReestimateResult> {
+    let context = NodeContext::new(phylo, model, node)?;
+    let space = StateSpace::new(context.n_edges());
+    let Some((logl, has_char)) = viterbi(&context, &space, phylo.msa.len()) else {
+        bail!(
+            AncestralAlignment,
+            "no valid re-estimation path for node {node}"
+        );
+    };
+
+    let mapping = mapping_from_presence(&has_char);
+    phylo.msa.update_ancestral_map(node, mapping.clone())?;
+    Ok(ReestimateResult { logl, mapping })
 }
 
 #[cfg(test)]
