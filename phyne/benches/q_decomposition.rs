@@ -12,7 +12,7 @@ use phyne::substitution_models::{
 mod helpers;
 
 // To save a benchmark baseline, use:
-// cargo bench --bench q_decomposition -- --save-baseline "no_decomposition"
+// cargo bench --bench q_decomposition --features no-q-decomposition -- --save-baseline "no_decomposition"
 // To compare with the saved baseline, use:
 // cargo bench --bench q_decomposition -- --baseline "no_decomposition"
 // To run the benchmark normally, use:
