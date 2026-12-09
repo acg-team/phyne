@@ -187,11 +187,6 @@ fn observations<A: Alignment>(phylo: &PhyloInfo<A>) -> Vec<ProbabilityMatrix> {
 }
 
 impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA> for FastML<Q> {
-    // Validation belongs to the preceding pipeline stage for both entry points.
-    fn reconstruct_ancestral_seqs(&self, phylo: PhyloInfo<AA>) -> Result<PhyloInfo<AA>> {
-        Ok(self.reconstruct_ancestral_seqs_unchecked(phylo))
-    }
-
     fn reconstruct_ancestral_seqs_unchecked(&self, phylo: PhyloInfo<AA>) -> PhyloInfo<AA> {
         let gaps = gap_mask(&phylo);
         let states = selected_states(&self.model, self.mode, &phylo, Some(&gaps));
@@ -199,20 +194,18 @@ impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA>
     }
 }
 
-//will still apply gaps if there exist in AncestralALignment
+// will still apply gaps if they exist in the AncestralALignment, but not consider them during inference.
+// Instead it treats gaps in leaves as missing characters and then applies the mask afterwards.
+// This does not respect the homology assumption and should only be used for model comparision
 impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA>
     for FastMLNoIndelsDuringInference<Q>
 {
-    // Validation belongs to the preceding pipeline stage for both entry points.
-    fn reconstruct_ancestral_seqs(&self, phylo: PhyloInfo<AA>) -> Result<PhyloInfo<AA>> {
-        Ok(self.reconstruct_ancestral_seqs_unchecked(phylo))
-    }
-
     fn reconstruct_ancestral_seqs_unchecked(&self, phylo: PhyloInfo<AA>) -> PhyloInfo<AA> {
         let states = selected_states(&self.model, self.mode, &phylo, None);
         build_alignment(phylo, states)
     }
 }
+
 #[cfg(test)]
 #[cfg_attr(coverage, coverage(off))]
 mod tests;

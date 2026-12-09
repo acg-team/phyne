@@ -184,7 +184,6 @@ pub fn reconstruct<A: Alignment>(
 }
 
 impl<A: Alignment, AA: AncestralAlignment> AncestralSequenceReconstruction<A, AA> for IndelModel {
-    // Pipeline inputs are already validated and named upstream.
     fn reconstruct_ancestral_seqs(&self, phylo: PhyloInfo<A>) -> Result<PhyloInfo<AA>> {
         Ok(self.reconstruct_ancestral_seqs_unchecked(phylo))
     }
@@ -217,6 +216,3 @@ fn get_ancestral_records<A: Alignment>(phylo: &PhyloInfo<A>, model: IndelModel) 
         })
         .collect()
 }
-
-//#[cfg(test)]
-//mod tests;

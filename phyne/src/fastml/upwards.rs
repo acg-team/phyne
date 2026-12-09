@@ -22,18 +22,15 @@ pub(super) fn upward(
     let root = usize::from(tree.root);
     let k = observations[root].nrows();
     let sites = observations[root].ncols();
-    //could potentially use matrix multiplication for marginal implementation, though we'd have to operate in probability space
-    //which risks underflow and would require rescaling.
-    //Joint implementation takes the maximum, so matrix operation is not applicable.
 
-    //stores entries for entire tree if memory requirement is too high, could adapt to only store currently processed nodes.
-    //subtree_scores[idx] contains scores of the subtree rooted at node idx, for each state and site.
+    // stores entries for entire tree if memory requirement is too high, could adapt to only store currently processed nodes.
+    // subtree_scores[idx] contains scores of the subtree rooted at node idx, for each state and site.
     let mut subtree_scores = observations;
     for values in &mut subtree_scores {
         values.apply(|p| *p = (*p).ln());
     }
 
-    //conditioned_scores[idx] contains scores of the subtree rooted at node idx, for each state and site, conditioned on the parent state.
+    // conditioned_scores[idx] contains scores of the subtree rooted at node idx, for each state and site, conditioned on the parent state.
     let mut conditioned_scores = vec![DMatrix::zeros(0, 0); tree.len()];
     let mut choices =
         (mode == ReconstructionMode::Joint).then(|| vec![DMatrix::zeros(k, sites); tree.len()]);
@@ -51,7 +48,7 @@ pub(super) fn upward(
         conditioned_scores[idx] = DMatrix::from_element(k, sites, f64::NEG_INFINITY);
         for site in 0..sites {
             if gaps.is_some_and(|g| g[idx][site]) {
-                // Log(1): this subtree contributes no character evidence
+                // If there is a gap, Log(1): this subtree contributes no character evidence
                 // to the parent at this site.
                 conditioned_scores[idx].column_mut(site).fill(0.0);
                 continue;
@@ -86,10 +83,16 @@ pub(super) fn upward(
     }
 }
 
+// direct computation can cause numerical underflow
+
 pub(crate) fn log_sum_exp(values: impl Iterator<Item = f64> + Clone) -> f64 {
     let maximum = values.clone().fold(f64::NEG_INFINITY, f64::max);
+
+    // prevents computint neg infinity minus neg infinity (would produce nan instead of neg infinity)
     if maximum == f64::NEG_INFINITY {
         return maximum;
     }
+
+    // ensures that the largest value is 0, thus potentially preventing underflow during calculation
     maximum + values.map(|v| (v - maximum).exp()).sum::<f64>().ln()
 }
