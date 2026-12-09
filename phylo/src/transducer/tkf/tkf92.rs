@@ -129,7 +129,7 @@ impl TransducerModel for TKF92Transducer {
     }
 
     fn ln_root_prior(&self, root_fragments: &[usize]) -> f64 {
-        // Fragment-aware TKF92 root prior. The number of root fragments is
+        // Fragment-aware TKF91 root prior. The number of root fragments is
         // geometric (parameter `1 - q`, `q = lambda/mu`), and each fragment of
         // length `L` has geometric length probability `(1 - r) r^(L-1)`:
         //     P(root) = (1 - q) * prod_fragments [ q * (1 - r) * r^(L_f - 1) ].
@@ -269,16 +269,20 @@ fn u(lambda: f64, mu: f64, time: f64) -> f64 {
 #[cfg(test)]
 #[cfg_attr(coverage, coverage(off))]
 mod private_tests {
+    use std::path::Path;
+
     use approx::assert_relative_eq;
     use rstest::rstest;
 
     use super::*;
-    use crate::alignment::{AncestralAlignment, Sequences, MASA};
+    use crate::alignment::{Alignment, AncestralAlignment, Mapping, Sequences, MASA};
     use crate::likelihood::ModelSearchCost;
-    use crate::phylo_info::PhyloInfo;
+    use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder};
+    use crate::tkf_model::tkf92::blocks_of_alignment;
     use crate::tkf_model::{TKF92FixedIndelCostBuilder, TKF92IndelCostBuilder};
     use crate::transducer::{logsumexp, TransducerIndelCostBuilder};
     use crate::tree::tree_parser::from_newick;
+    use crate::tree::NodeIdx;
     use crate::{record_wo_desc as record, tree};
 
     #[test]
@@ -480,122 +484,204 @@ mod private_tests {
         assert_relative_eq!(diff, 0.0, epsilon = 1e-8);
     }
 
-    /// All fragmentations of a pairwise alignment: the observed borders plus every
-    /// subset of the silent internal boundaries.
-    fn pairwise_fragmentations(row_a: &[u8], row_b: &[u8]) -> Vec<Vec<usize>> {
-        let n = row_a.len();
-        let mut borders = Vec::new();
-        for i in 1..n {
-            if (row_a[i] != b'-') != (row_a[i - 1] != b'-')
-                || (row_b[i] != b'-') != (row_b[i - 1] != b'-')
-            {
-                borders.push(i);
-            }
-        }
-        borders.push(n);
+    /// Presence row of `node` over the full MSA, as `A` for a character and `-`
+    /// for a gap.
+    fn node_row(phylo: &PhyloInfo<MASA>, node: &NodeIdx) -> Vec<u8> {
+        let mapping: &Mapping = match node {
+            NodeIdx::Internal(_) => phylo.msa.ancestral_map(node),
+            NodeIdx::Leaf(_) => phylo.msa.leaf_map(node),
+        };
+        mapping
+            .iter()
+            .map(|position| if position.is_some() { b'A' } else { b'-' })
+            .collect()
+    }
+
+    /// All fragmentations of an edge helper's pairwise alignment: the observed
+    /// borders plus every subset of the silent internal boundaries.
+    fn pairwise_fragmentations(edge: &PhyloInfo<MASA>) -> Vec<Vec<usize>> {
+        let borders = blocks_of_alignment(&edge.msa);
+        let n = edge.msa.len();
         let silent: Vec<usize> = (1..n).filter(|i| !borders.contains(i)).collect();
         (0..(1u32 << silent.len()))
             .map(|mask| {
-                let mut f = borders.clone();
-                for (k, &pos) in silent.iter().enumerate() {
+                let mut fragmentation = borders.clone();
+                for (k, &position) in silent.iter().enumerate() {
                     if (mask >> k) & 1 == 1 {
-                        f.push(pos);
+                        fragmentation.push(position);
                     }
                 }
-                f.sort_unstable();
-                f
+                fragmentation.sort_unstable();
+                fragmentation
             })
             .collect()
     }
 
-    /// Lengths of the runs of characters in `row` after cutting at `f`.
-    fn fragment_lengths_under(row: &[u8], f: &[usize]) -> Vec<usize> {
-        let mut out = Vec::new();
+    /// Helper cherry for the prior of `row`'s fragments under `fragmentation` (an
+    /// empty fragmentation means the observed runs): both children are
+    /// zero-length copies of the concatenated fragments, so the fixed cost is a
+    /// pure prior. Also returns the fragmentation with one cut at each fragment
+    /// end.
+    fn prior_helper(row: &[u8], fragmentation: &[usize]) -> (PhyloInfo<MASA>, Vec<usize>) {
+        let mut fragment_ends = Vec::new();
+        let mut total_length = 0;
         let mut run = 0;
         for (i, &c) in row.iter().enumerate() {
             if c != b'-' {
                 run += 1;
-                if f.contains(&(i + 1)) {
-                    out.push(run);
+                if fragmentation.contains(&(i + 1)) {
+                    total_length += run;
+                    fragment_ends.push(total_length);
                     run = 0;
                 }
             } else if run > 0 {
-                out.push(run);
+                total_length += run;
+                fragment_ends.push(total_length);
                 run = 0;
             }
         }
         if run > 0 {
-            out.push(run);
+            total_length += run;
+            fragment_ends.push(total_length);
         }
-        out
+
+        let concatenated = vec![b'A'; total_length];
+        let tree = from_newick("(C:0.0,D:0.0)P;").unwrap().pop().unwrap();
+        let seqs = Sequences::new_unchecked(vec![
+            record!("P", &concatenated),
+            record!("C", &concatenated),
+            record!("D", &concatenated),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        (PhyloInfo { msa, tree }, fragment_ends)
+    }
+
+    /// Helper cherry for the edge above `node`: `P` is the parent, `C` the child,
+    /// and `D` a copy of the parent on a zero-length branch (inert in the fixed
+    /// cost). `from_aligned_with_ancestral` drops the columns where parent and
+    /// child are both gaps, i.e. exactly the transducer's pairwise projection.
+    fn edge_helper(phylo: &PhyloInfo<MASA>, node: &NodeIdx) -> PhyloInfo<MASA> {
+        let parent = phylo.tree.parent(node).expect("non-root node has a parent");
+        let blen = phylo.tree.node(node).blen;
+        let parent_row = node_row(phylo, &parent);
+        let child_row = node_row(phylo, node);
+
+        let tree = from_newick(&format!("(C:{blen},D:0.0)P;"))
+            .unwrap()
+            .pop()
+            .unwrap();
+        let seqs = Sequences::new_unchecked(vec![
+            record!("P", &parent_row),
+            record!("C", &child_row),
+            record!("D", &parent_row),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        PhyloInfo { msa, tree }
     }
 
     /// Per-edge transducer factor, obtained by summing `TKF92FixedIndelCostBuilder`
     /// over every fragmentation of the edge's pairwise alignment and dividing out
     /// the parent's fragment prior for the same fragmentation.
-    ///
-    /// The edge is embedded in a 3-node cherry `(C:blen, D:0.0)P`; `D` is a copy
-    /// of the parent on a zero-length branch and is inert in the fixed cost.
-    fn fixed_fragmentation_sum(parent: &[u8], child: &[u8], blen: f64, params: &[f64]) -> f64 {
-        let newick = format!("(C:{blen},D:0.0)P;");
-        let tree = from_newick(&newick).unwrap().pop().unwrap();
-        let seqs = Sequences::new_unchecked(vec![
-            record!("P", parent),
-            record!("C", child),
-            record!("D", parent),
-        ]);
-        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
-        let phylo = PhyloInfo { msa, tree };
-        let model = TKF92Transducer::new(params);
+    fn fixed_fragmentation_sum(edge: &PhyloInfo<MASA>, params: &[f64]) -> f64 {
+        let parent = edge.tree.by_id("P").idx;
 
         let mut acc = f64::NEG_INFINITY;
-        for f in pairwise_fragmentations(parent, child) {
-            let fixed = TKF92FixedIndelCostBuilder::new(params, f.clone(), phylo.clone())
-                .build()
-                .unwrap();
-            let parent_prior = model.ln_root_prior(&fragment_lengths_under(parent, &f));
+        for fragmentation in pairwise_fragmentations(edge) {
+            let fixed =
+                TKF92FixedIndelCostBuilder::new(params, fragmentation.clone(), edge.clone())
+                    .build()
+                    .unwrap();
+            let parent_prior = fixed_prior(edge, &parent, &fragmentation, params);
             acc = logsumexp(acc, ModelSearchCost::cost(&fixed) - parent_prior);
         }
         acc
     }
 
-    /// Sums the per-edge fixed-fragmentation factors for a cherry with a long
-    /// all-present block and checks that they reproduce the transducer cost.
-    fn check_all_present(seq: &[u8]) {
+    /// Fragment-aware prior of `node` under `fragmentation`, reconstructed from
+    /// the fixed-fragmentation cost.
+    fn fixed_prior(
+        phylo: &PhyloInfo<MASA>,
+        node: &NodeIdx,
+        fragmentation: &[usize],
+        params: &[f64],
+    ) -> f64 {
+        let (helper, fragment_ends) = prior_helper(&node_row(phylo, node), fragmentation);
+        fixed_prior_from_helper(&helper, &fragment_ends, params)
+    }
+
+    /// Root prior reconstructed from the fixed-fragmentation cost. Uses the
+    /// observed root runs only; there is no integration over fragmentations.
+    fn ln_root_prior(phylo: &PhyloInfo<MASA>, params: &[f64]) -> f64 {
+        let (helper, fragment_ends) = prior_helper(&node_row(phylo, &phylo.tree.root), &[]);
+        fixed_prior_from_helper(&helper, &fragment_ends, params)
+    }
+
+    /// Prior reconstructed from a prior helper phylo and its fragmentation.
+    fn fixed_prior_from_helper(
+        prior: &PhyloInfo<MASA>,
+        fragment_ends: &[usize],
+        params: &[f64],
+    ) -> f64 {
+        let fixed = TKF92FixedIndelCostBuilder::new(params, fragment_ends.to_vec(), prior.clone())
+            .build()
+            .unwrap();
+        ModelSearchCost::cost(&fixed)
+    }
+
+    /// Whole-tree transducer logl reconstructed from the per-edge
+    /// fixed-fragmentation sums plus the root's observed-run prior.
+    fn predicted_transducer_logl(phylo: &PhyloInfo<MASA>, params: &[f64]) -> f64 {
+        let mut total = ln_root_prior(phylo, params);
+        for node in phylo.tree.preorder() {
+            if *node == phylo.tree.root {
+                continue;
+            }
+            let edge = edge_helper(phylo, node);
+            total += fixed_fragmentation_sum(&edge, params);
+        }
+        total
+    }
+
+    /// Builds the MSA and checks the transducer against the per-edge
+    /// fixed-fragmentation reconstruction.
+    fn check_transducer_matches_fixed_fragmentation_sum(
+        ids: &[&str],
+        rows: &[&[u8]],
+        newick: &str,
+    ) {
         let params = [1.0, 1.1, 0.5];
-        let tree = tree!("(A:1.0,B:1.0)R;");
-        let seqs = Sequences::new_unchecked(vec![
-            record!("R", seq),
-            record!("A", seq),
-            record!("B", seq),
-        ]);
+        let tree = from_newick(newick).unwrap().pop().unwrap();
+        let seqs = Sequences::new_unchecked(
+            ids.iter()
+                .zip(rows.iter())
+                .map(|(id, row)| record!(*id, *row))
+                .collect(),
+        );
         let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
         let phylo = PhyloInfo { msa, tree };
         let transducer =
-            TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
-
-        let model = TKF92Transducer::new(&params);
-        let root_prior = model.ln_root_prior(&[seq.len()]);
-        let edge = fixed_fragmentation_sum(seq, seq, 1.0, &params);
-        let predicted = root_prior + 2.0 * edge;
+            TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo.clone()).build();
+        let predicted = predicted_transducer_logl(&phylo, &params);
         println!(
-            "L={}: transducer = {}, predicted = {} (root {}, edge {})",
-            seq.len(),
+            "{newick}: transducer = {}, predicted = {}",
             transducer.logl(),
-            predicted,
-            root_prior,
-            edge
+            predicted
         );
         assert_relative_eq!(predicted, transducer.logl(), epsilon = 1e-8);
     }
 
+    /// An all-present block of length `seq.len()` on every edge.
     #[rstest]
     #[case(b"A")]
     #[case(b"AA")]
     #[case(b"AAA")]
     #[case(b"AAAA")]
     fn all_present_long_block_matches_fixed_fragmentation_sum(#[case] seq: &[u8]) {
-        check_all_present(seq);
+        check_transducer_matches_fixed_fragmentation_sum(
+            &["R", "A", "B"],
+            &[seq, seq, seq],
+            "(A:1.0,B:1.0)R;",
+        );
     }
 
     /// Long blocks on the same pairwise alignment: a homolog run, a deletion run
@@ -603,34 +689,11 @@ mod private_tests {
     /// insertion, so `eta` fires), with the parent also carrying a long run.
     #[test]
     fn long_homolog_deletion_insertion_with_eta_matches_fixed_fragmentation_sum() {
-        let params = [1.0, 1.1, 0.5];
-        let tree = tree!("(A:1.0,B:1.0)R;");
-        let seqs = Sequences::new_unchecked(vec![
-            record!("R", b"AAAA----"),
-            record!("A", b"AA----AA"),
-            record!("B", b"----AA--"),
-        ]);
-        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
-        let phylo = PhyloInfo { msa, tree };
-        let transducer =
-            TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
-
-        let model = TKF92Transducer::new(&params);
-        // edge R->A: two homolog columns, two deletion columns, two insertion columns
-        let edge_a = fixed_fragmentation_sum(b"AAAA--", b"AA--AA", 1.0, &params);
-        // edge R->B: four deletion columns, two insertion columns
-        let edge_b = fixed_fragmentation_sum(b"AAAA--", b"----AA", 1.0, &params);
-        let root_prior = model.ln_root_prior(&[4]);
-        let predicted = root_prior + edge_a + edge_b;
-        println!(
-            "transducer = {}, predicted = {} (root {}, edges {}, {})",
-            transducer.logl(),
-            predicted,
-            root_prior,
-            edge_a,
-            edge_b
+        check_transducer_matches_fixed_fragmentation_sum(
+            &["R", "A", "B"],
+            &[b"AAAA----", b"AA----AA", b"----AA--"],
+            "(A:1.0,B:1.0)R;",
         );
-        assert_relative_eq!(predicted, transducer.logl(), epsilon = 1e-8);
     }
 
     /// On each edge: a long deletion block, then a long block in which the edge
@@ -639,29 +702,111 @@ mod private_tests {
     /// run followed by an insertion run (`eta`).
     #[test]
     fn eta_after_deletion_across_nothing_block() {
-        let params = [1.0, 1.1, 0.5];
-        let tree = tree!("(A:1.0,B:1.0)R;");
-        let seqs = Sequences::new_unchecked(vec![
-            record!("R", b"AA----"),
-            record!("A", b"----AA"),
-            record!("B", b"--AA--"),
-        ]);
-        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
-        let phylo = PhyloInfo { msa, tree };
-        let transducer =
-            TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
-
-        let model = TKF92Transducer::new(&params);
-        let edge = fixed_fragmentation_sum(b"AA--", b"--AA", 1.0, &params);
-        let root_prior = model.ln_root_prior(&[2]);
-        let predicted = root_prior + 2.0 * edge;
-        println!(
-            "transducer = {}, predicted = {} (root {}, edge {})",
-            transducer.logl(),
-            predicted,
-            root_prior,
-            edge
+        check_transducer_matches_fixed_fragmentation_sum(
+            &["R", "A", "B"],
+            &[b"AA----", b"----AA", b"--AA--"],
+            "(A:1.0,B:1.0)R;",
         );
-        assert_relative_eq!(predicted, transducer.logl(), epsilon = 1e-8);
+    }
+
+    /// Mixed tree with an internal edge, different branch lengths, and homolog,
+    /// deletion and insertion columns.
+    #[test]
+    fn arbitrary_tree_and_msa_match_fixed_fragmentation_sum() {
+        check_transducer_matches_fixed_fragmentation_sum(
+            &["R", "I1", "A", "B", "C"],
+            &[b"AA--A", b"AA---", b"A-A--", b"--AA-", b"----A"],
+            "((A:1.0,B:2.0)I1:0.7,C:1.5)R:0.4;",
+        );
+    }
+
+    /// An edge whose endpoints are both all-gap must contribute only its
+    /// immortal-link factor; here `R` and `C` are empty on that edge.
+    #[test]
+    fn empty_pairwise_alignment_matches_fixed_fragmentation_sum() {
+        check_transducer_matches_fixed_fragmentation_sum(
+            &["R", "I", "A", "B", "C"],
+            &[b"--", b"AA", b"AA", b"AA", b"--"],
+            "((A:1.0,B:1.0)I:1.0,C:1.0)R:0.4;",
+        );
+    }
+
+    /// Asserts that the per-edge fixed-fragmentation reconstruction matches the
+    /// transducer for one phylo, and returns the absolute difference.
+    fn check_phylo_against_fixed_fragmentation_sum(phylo: &PhyloInfo<MASA>, params: &[f64]) -> f64 {
+        let actual = TransducerIndelCostBuilder::new(TKF92Transducer::new(params), phylo.clone())
+            .build()
+            .logl();
+        let predicted = predicted_transducer_logl(phylo, params);
+        let diff = (predicted - actual).abs();
+        assert_relative_eq!(predicted, actual, epsilon = 1e-8);
+        diff
+    }
+
+    /// Cross-check on the AliSim datasets used by the re-estimation brute-force
+    /// tests. These MSAs contain long blocks with several contributors, where the
+    /// transducer cannot be compared to a single global fixed/unfixed cost, but
+    /// the per-edge fixed-fragmentation sum must still match exactly.
+    #[test]
+    fn simulated_msas_match_fixed_fragmentation_sum() {
+        let params = [1.0, 1.1, 0.5];
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/transducer/simulated");
+        let mut n_datasets = 0usize;
+        let mut max_abs_diff = 0.0f64;
+
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("fa") {
+                continue;
+            }
+            let tree_path = path.with_extension("full.treefile");
+            let phylo = PhyloInfoBuilder::with_attrs(&path, &tree_path)
+                .build_with_ancestors()
+                .unwrap();
+            max_abs_diff =
+                max_abs_diff.max(check_phylo_against_fixed_fragmentation_sum(&phylo, &params));
+            n_datasets += 1;
+        }
+
+        assert!(
+            n_datasets >= 64,
+            "expected at least 64 simulated datasets, found {n_datasets}"
+        );
+        println!("checked {n_datasets} simulated datasets; max |diff| = {max_abs_diff:.3e}");
+    }
+
+    /// Same check on the exponentially-branched AliSim datasets.
+    #[test]
+    fn simulated_exp_msas_match_fixed_fragmentation_sum() {
+        let params = [1.0, 1.1, 0.5];
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/transducer/simulated_exp");
+        let mut n_datasets = 0usize;
+        let mut max_abs_diff = 0.0f64;
+
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let dir = entry.unwrap().path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let path = dir.join("sim.fa");
+            let tree_path = dir.join("sim.full.treefile");
+            if !path.exists() || !tree_path.exists() {
+                continue;
+            }
+            let phylo = PhyloInfoBuilder::with_attrs(&path, &tree_path)
+                .build_with_ancestors()
+                .unwrap();
+            max_abs_diff =
+                max_abs_diff.max(check_phylo_against_fixed_fragmentation_sum(&phylo, &params));
+            n_datasets += 1;
+        }
+
+        assert!(
+            n_datasets >= 24,
+            "expected at least 24 simulated datasets, found {n_datasets}"
+        );
+        println!(
+            "checked {n_datasets} exponentially-branched datasets; max |diff| = {max_abs_diff:.3e}"
+        );
     }
 }
