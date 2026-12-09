@@ -345,13 +345,16 @@ fn min_match_model_protein(#[case] set1: &[u8], #[case] set2: &[u8]) {
 
 #[rstest]
 #[case(b"ACT", b"AT")]
-#[case(b"TC", b"AG")]
-#[case(b"AC", b"TG")]
-#[case(b"AGC", b"T")]
 #[case(b"ARNDCQEGHILKMFPSTWYV", b"A")]
-#[case(b"LKMFPSTWYV", b"ARNDCQEGHI")]
-#[case(b"L", b"FP")]
-fn min_match_basic(#[case] set1: &[u8], #[case] set2: &[u8]) {
+#[case(b"LKMFPSTWYV", b"ARNDCQEGHIL")]
+#[case(b"X", b"Q")]
+#[case(b"J", b"I")]
+#[case(b"J", b"L")]
+#[case(b"B", b"D")]
+#[case(b"B", b"N")]
+#[case(b"Z", b"E")]
+#[case(b"Z", b"Q")]
+fn min_match_simple_scoring_protein_match(#[case] set1: &[u8], #[case] set2: &[u8]) {
     let mismatch = 3.5;
     let gap = GapCost {
         open: 2.5,
@@ -360,14 +363,81 @@ fn min_match_basic(#[case] set1: &[u8], #[case] set2: &[u8]) {
     let protein = Alphabet::protein();
     let set1 = &protein.parsimony_set_from_slice(set1);
     let set2 = &protein.parsimony_set_from_slice(set2);
+    let cost = SimpleScoring::new(mismatch, gap);
     for &blen in &[0.1, 1.0, 3.5, 2.4, 50.0, 34.2] {
-        let cost = SimpleScoring::new(mismatch, gap);
-        let score = if (set1 & set2).is_empty() {
-            mismatch
-        } else {
-            0.0
-        };
-        assert_relative_eq!(score, cost.min_match(blen, set1, set2))
+        assert_relative_eq!(0.0, cost.min_match(blen, set1, set2))
+    }
+}
+
+#[rstest]
+#[case(b"TC", b"AG")]
+#[case(b"AC", b"TG")]
+#[case(b"AGC", b"T")]
+#[case(b"RNDCQEGHILKMFPSTWYV", b"A")]
+#[case(b"LKMFPSTWYV", b"ARNDCQEGHI")]
+#[case(b"L", b"FP")]
+#[case(b"J", b"R")]
+#[case(b"J", b"R")]
+#[case(b"B", b"R")]
+#[case(b"B", b"R")]
+#[case(b"Z", b"R")]
+#[case(b"Z", b"R")]
+fn min_match_simple_scoring_protein_mismatch(#[case] set1: &[u8], #[case] set2: &[u8]) {
+    let mismatch = 3.5;
+    let gap = GapCost {
+        open: 2.5,
+        ext: 0.5,
+    };
+    let protein = Alphabet::protein();
+    let set1 = &protein.parsimony_set_from_slice(set1);
+    let set2 = &protein.parsimony_set_from_slice(set2);
+    let cost = SimpleScoring::new(mismatch, gap);
+    for &blen in &[0.1, 1.0, 3.5, 2.4, 50.0, 34.2] {
+        assert_relative_eq!(mismatch, cost.min_match(blen, set1, set2))
+    }
+}
+
+#[rstest]
+#[case(b"ACT", b"AT")]
+#[case(b"W", b"T")]
+#[case(b"TCAG", b"A")]
+#[case(b"X", b"TCAG")]
+#[case(b"G", b"V")]
+fn min_match_simple_scoring_dna_match(#[case] set1: &[u8], #[case] set2: &[u8]) {
+    let mismatch = 3.5;
+    let gap = GapCost {
+        open: 2.5,
+        ext: 0.5,
+    };
+    let dna = Alphabet::dna();
+    let set1 = &dna.parsimony_set_from_slice(set1);
+    let set2 = &dna.parsimony_set_from_slice(set2);
+    let cost = SimpleScoring::new(mismatch, gap);
+    for &blen in &[0.1, 1.0, 3.5, 2.4, 50.0, 34.2] {
+        assert_relative_eq!(0.0, cost.min_match(blen, set1, set2))
+    }
+}
+
+#[rstest]
+#[case(b"R", b"Y")]
+#[case(b"S", b"W")]
+#[case(b"K", b"M")]
+#[case(b"B", b"A")]
+#[case(b"D", b"C")]
+#[case(b"H", b"G")]
+#[case(b"V", b"T")]
+fn min_match_simple_scoring_dna_mismatch(#[case] set1: &[u8], #[case] set2: &[u8]) {
+    let mismatch = 3.5;
+    let gap = GapCost {
+        open: 2.5,
+        ext: 0.5,
+    };
+    let dna = Alphabet::dna();
+    let set1 = &dna.parsimony_set_from_slice(set1);
+    let set2 = &dna.parsimony_set_from_slice(set2);
+    let cost = SimpleScoring::new(mismatch, gap);
+    for &blen in &[0.1, 1.0, 3.5, 2.4, 50.0, 34.2] {
+        assert_relative_eq!(mismatch, cost.min_match(blen, set1, set2))
     }
 }
 
