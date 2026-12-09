@@ -55,6 +55,8 @@ struct Decomposition {
     eigenvalues: FreqVector,
 }
 
+cfg_if::cfg_if! {
+    if #[cfg(not(feature="no-q-decomposition"))] {
 /// Diagonalizes a symmetric matrix and returns its eigenvectors and eigenvalues.
 fn jacobi_eigen(mut sym: DMatrix<f64>) -> Option<(DMatrix<f64>, FreqVector)> {
     let n = sym.nrows();
@@ -142,6 +144,8 @@ fn decomp<Q: QMatrix>(qmatrix: &Q) -> Option<Decomposition> {
         right: DMatrix::from_fn(n, n, |k, j| u[(j, k)] * sqrt_pi[j]),
         eigenvalues,
     })
+}
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
