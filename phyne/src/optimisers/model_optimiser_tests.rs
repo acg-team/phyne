@@ -45,9 +45,12 @@ fn frequencies_unchanged_k80() {
         .build()
         .unwrap();
     let model = SubstModel::<K80>::new(&[0.25; 4], &[4.0]).unwrap();
-    let c = SCB::new(model, info).build().unwrap();
 
+    let c = SCB::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
     let initial_cost = c.clone();
+
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Fixed)
         .run()
         .unwrap();
@@ -72,6 +75,8 @@ fn parameter_change_k80() {
     let model = SubstModel::<K80>::new(&[0.25; 4], &[4.0]).unwrap();
 
     let c = SCB::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
     let initial_cost = c.clone();
 
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Fixed)
@@ -127,6 +132,8 @@ fn improved_logl_fixed_freqs_template<Q: QMatrix + Default>() {
     let model = SubstModel::<Q>::default();
 
     let c = SCB::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
     let initial_cost = c.clone();
 
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Fixed)
@@ -161,6 +168,8 @@ fn improved_logl_empirical_freqs_template<Q: QMatrix + Default>() {
     let model = SubstModel::<Q>::default();
 
     let c = SCB::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
     let initial_cost = c.clone();
 
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Empirical)
@@ -196,6 +205,8 @@ fn improved_logl_empirical_freqs_pip_template<Q: QMatrix + QMatrixMaker + Defaul
     let model = PIPModel::<Q>::with_default_substitution(&[1.4, 0.6]).unwrap();
 
     let c = PIPCostBuilder::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
     let initial_cost = c.clone();
 
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Empirical)
@@ -370,7 +381,10 @@ fn frequencies_fixed_protein_template<Q: QMatrix + Default>() {
     .build()
     .unwrap();
     let model = SubstModel::<Q>::default();
+
     let c = SCB::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
     let initial_cost = c.clone();
 
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Fixed)
@@ -399,9 +413,12 @@ fn frequencies_empirical_protein_template<Q: QMatrix + Default>() {
     .build()
     .unwrap();
     let model = SubstModel::<Q>::default();
-    let c = SCB::new(model, info).build().unwrap();
 
+    let c = SCB::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
     let initial_cost = c.clone();
+
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Empirical)
         .run()
         .unwrap();
@@ -424,7 +441,10 @@ fn arpip_example() {
         .build()
         .unwrap();
     let pip_gtr = PIPModel::<GTR>::with_default_substitution(&[0.1, 0.1]).unwrap();
+
     let c = PIPCostBuilder::new(pip_gtr, info.clone()).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
     let initial_cost = c.clone();
 
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Empirical)
@@ -513,9 +533,12 @@ fn pip_gtr_optimisation() {
         &[0.1, 0.1, 1.0, 1.0, 1.0, 1.0, 1.0],
     )
     .unwrap();
-    let c = PIPCostBuilder::new(pip_gtr, info.clone()).build().unwrap();
 
+    let c = PIPCostBuilder::new(pip_gtr, info.clone()).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
     let initial_cost = c.clone();
+
     let pip_o = ModelOptimiser::new(c, FrequencyOptimisation::Fixed)
         .run()
         .unwrap();

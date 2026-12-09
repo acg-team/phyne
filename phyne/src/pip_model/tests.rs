@@ -1024,6 +1024,8 @@ fn modify_model_freqs_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(
     freqs: &[f64],
 ) {
     let mut c = setup_test_pip_cost(model.clone());
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
     let initial_cost = c.clone();
 
     // The likelihood should change if we change model frequencies
