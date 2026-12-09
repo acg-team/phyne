@@ -269,11 +269,17 @@ fn u(lambda: f64, mu: f64, time: f64) -> f64 {
 #[cfg(test)]
 #[cfg_attr(coverage, coverage(off))]
 mod private_tests {
+    use approx::assert_relative_eq;
     use rstest::rstest;
 
-    use approx::assert_relative_eq;
-
     use super::*;
+    use crate::alignment::{AncestralAlignment, Sequences, MASA};
+    use crate::likelihood::ModelSearchCost;
+    use crate::phylo_info::PhyloInfo;
+    use crate::tkf_model::{TKF92FixedIndelCostBuilder, TKF92IndelCostBuilder};
+    use crate::transducer::{logsumexp, TransducerIndelCostBuilder};
+    use crate::tree::tree_parser::from_newick;
+    use crate::{record_wo_desc as record, tree};
 
     #[test]
     fn machine_has_three_emitting_states() {
@@ -397,13 +403,6 @@ mod private_tests {
     /// where `normal` is the integrated [`TKF92IndelCostBuilder`] cost and `variable`
     /// is the per-edge [`TKF92Transducer`] cost.
     fn tkf92_normal_minus_variable_cherry(r: &[u8], a: &[u8], b: &[u8]) -> f64 {
-        use crate::alignment::{AncestralAlignment, Sequences, MASA};
-        use crate::likelihood::ModelSearchCost;
-        use crate::phylo_info::PhyloInfo;
-        use crate::tkf_model::TKF92IndelCostBuilder;
-        use crate::transducer::TransducerIndelCostBuilder;
-        use crate::{record_wo_desc as record, tree};
-
         let tree = tree!("(A:1.0,B:1.0)R;");
         let seqs =
             Sequences::new_unchecked(vec![record!("R", r), record!("A", a), record!("B", b)]);
@@ -444,13 +443,6 @@ mod private_tests {
     /// `I` all carry the sequence previously used for `A`, and `C` the one used
     /// for `B`.
     fn tkf92_normal_minus_variable_three_leaves(r: &[u8], a: &[u8], b: &[u8]) -> f64 {
-        use crate::alignment::{AncestralAlignment, Sequences, MASA};
-        use crate::likelihood::ModelSearchCost;
-        use crate::phylo_info::PhyloInfo;
-        use crate::tkf_model::TKF92IndelCostBuilder;
-        use crate::transducer::TransducerIndelCostBuilder;
-        use crate::{record_wo_desc as record, tree};
-
         let tree = tree!("((A:1.0,B:2.0)I:0.3,C:1.5)R:0.4;");
         let seqs = Sequences::new_unchecked(vec![
             record!("R", r),
@@ -486,5 +478,190 @@ mod private_tests {
         let diff = tkf92_normal_minus_variable_three_leaves(r, a, b);
         println!("diff {diff}");
         assert_relative_eq!(diff, 0.0, epsilon = 1e-8);
+    }
+
+    /// All fragmentations of a pairwise alignment: the observed borders plus every
+    /// subset of the silent internal boundaries.
+    fn pairwise_fragmentations(row_a: &[u8], row_b: &[u8]) -> Vec<Vec<usize>> {
+        let n = row_a.len();
+        let mut borders = Vec::new();
+        for i in 1..n {
+            if (row_a[i] != b'-') != (row_a[i - 1] != b'-')
+                || (row_b[i] != b'-') != (row_b[i - 1] != b'-')
+            {
+                borders.push(i);
+            }
+        }
+        borders.push(n);
+        let silent: Vec<usize> = (1..n).filter(|i| !borders.contains(i)).collect();
+        (0..(1u32 << silent.len()))
+            .map(|mask| {
+                let mut f = borders.clone();
+                for (k, &pos) in silent.iter().enumerate() {
+                    if (mask >> k) & 1 == 1 {
+                        f.push(pos);
+                    }
+                }
+                f.sort_unstable();
+                f
+            })
+            .collect()
+    }
+
+    /// Lengths of the runs of characters in `row` after cutting at `f`.
+    fn fragment_lengths_under(row: &[u8], f: &[usize]) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut run = 0;
+        for (i, &c) in row.iter().enumerate() {
+            if c != b'-' {
+                run += 1;
+                if f.contains(&(i + 1)) {
+                    out.push(run);
+                    run = 0;
+                }
+            } else if run > 0 {
+                out.push(run);
+                run = 0;
+            }
+        }
+        if run > 0 {
+            out.push(run);
+        }
+        out
+    }
+
+    /// Per-edge transducer factor, obtained by summing `TKF92FixedIndelCostBuilder`
+    /// over every fragmentation of the edge's pairwise alignment and dividing out
+    /// the parent's fragment prior for the same fragmentation.
+    ///
+    /// The edge is embedded in a 3-node cherry `(C:blen, D:0.0)P`; `D` is a copy
+    /// of the parent on a zero-length branch and is inert in the fixed cost.
+    fn fixed_fragmentation_sum(parent: &[u8], child: &[u8], blen: f64, params: &[f64]) -> f64 {
+        let newick = format!("(C:{blen},D:0.0)P;");
+        let tree = from_newick(&newick).unwrap().pop().unwrap();
+        let seqs = Sequences::new_unchecked(vec![
+            record!("P", parent),
+            record!("C", child),
+            record!("D", parent),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        let phylo = PhyloInfo { msa, tree };
+        let model = TKF92Transducer::new(params);
+
+        let mut acc = f64::NEG_INFINITY;
+        for f in pairwise_fragmentations(parent, child) {
+            let fixed = TKF92FixedIndelCostBuilder::new(params, f.clone(), phylo.clone())
+                .build()
+                .unwrap();
+            let parent_prior = model.ln_root_prior(&fragment_lengths_under(parent, &f));
+            acc = logsumexp(acc, ModelSearchCost::cost(&fixed) - parent_prior);
+        }
+        acc
+    }
+
+    /// Sums the per-edge fixed-fragmentation factors for a cherry with a long
+    /// all-present block and checks that they reproduce the transducer cost.
+    fn check_all_present(seq: &[u8]) {
+        let params = [1.0, 1.1, 0.5];
+        let tree = tree!("(A:1.0,B:1.0)R;");
+        let seqs = Sequences::new_unchecked(vec![
+            record!("R", seq),
+            record!("A", seq),
+            record!("B", seq),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        let phylo = PhyloInfo { msa, tree };
+        let transducer =
+            TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
+
+        let model = TKF92Transducer::new(&params);
+        let root_prior = model.ln_root_prior(&[seq.len()]);
+        let edge = fixed_fragmentation_sum(seq, seq, 1.0, &params);
+        let predicted = root_prior + 2.0 * edge;
+        println!(
+            "L={}: transducer = {}, predicted = {} (root {}, edge {})",
+            seq.len(),
+            transducer.logl(),
+            predicted,
+            root_prior,
+            edge
+        );
+        assert_relative_eq!(predicted, transducer.logl(), epsilon = 1e-8);
+    }
+
+    #[rstest]
+    #[case(b"A")]
+    #[case(b"AA")]
+    #[case(b"AAA")]
+    #[case(b"AAAA")]
+    fn all_present_long_block_matches_fixed_fragmentation_sum(#[case] seq: &[u8]) {
+        check_all_present(seq);
+    }
+
+    /// Long blocks on the same pairwise alignment: a homolog run, a deletion run
+    /// and an insertion run (the deletion is immediately followed by the
+    /// insertion, so `eta` fires), with the parent also carrying a long run.
+    #[test]
+    fn long_homolog_deletion_insertion_with_eta_matches_fixed_fragmentation_sum() {
+        let params = [1.0, 1.1, 0.5];
+        let tree = tree!("(A:1.0,B:1.0)R;");
+        let seqs = Sequences::new_unchecked(vec![
+            record!("R", b"AAAA----"),
+            record!("A", b"AA----AA"),
+            record!("B", b"----AA--"),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        let phylo = PhyloInfo { msa, tree };
+        let transducer =
+            TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
+
+        let model = TKF92Transducer::new(&params);
+        // edge R->A: two homolog columns, two deletion columns, two insertion columns
+        let edge_a = fixed_fragmentation_sum(b"AAAA--", b"AA--AA", 1.0, &params);
+        // edge R->B: four deletion columns, two insertion columns
+        let edge_b = fixed_fragmentation_sum(b"AAAA--", b"----AA", 1.0, &params);
+        let root_prior = model.ln_root_prior(&[4]);
+        let predicted = root_prior + edge_a + edge_b;
+        println!(
+            "transducer = {}, predicted = {} (root {}, edges {}, {})",
+            transducer.logl(),
+            predicted,
+            root_prior,
+            edge_a,
+            edge_b
+        );
+        assert_relative_eq!(predicted, transducer.logl(), epsilon = 1e-8);
+    }
+
+    /// On each edge: a long deletion block, then a long block in which the edge
+    /// is absent, then a long insertion block. The intervening both-gap columns
+    /// are dropped from the pairwise alignment, so the edge scores as a deletion
+    /// run followed by an insertion run (`eta`).
+    #[test]
+    fn eta_after_deletion_across_nothing_block() {
+        let params = [1.0, 1.1, 0.5];
+        let tree = tree!("(A:1.0,B:1.0)R;");
+        let seqs = Sequences::new_unchecked(vec![
+            record!("R", b"AA----"),
+            record!("A", b"----AA"),
+            record!("B", b"--AA--"),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        let phylo = PhyloInfo { msa, tree };
+        let transducer =
+            TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
+
+        let model = TKF92Transducer::new(&params);
+        let edge = fixed_fragmentation_sum(b"AA--", b"--AA", 1.0, &params);
+        let root_prior = model.ln_root_prior(&[2]);
+        let predicted = root_prior + 2.0 * edge;
+        println!(
+            "transducer = {}, predicted = {} (root {}, edge {})",
+            transducer.logl(),
+            predicted,
+            root_prior,
+            edge
+        );
+        assert_relative_eq!(predicted, transducer.logl(), epsilon = 1e-8);
     }
 }
