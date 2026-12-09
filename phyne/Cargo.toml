@@ -30,6 +30,8 @@ par-regraft-manual = ["dep:rayon"]
 recompute-brute-force-asr = []
 # parallelise brute-force ASR computations in tests
 multithread-brute-force-asr = [ "dep:rayon" ]
+no-q-decomposition = []
+
 [lib]
 bench = false
 
