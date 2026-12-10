@@ -87,10 +87,14 @@ pub trait TreeSearchCost {
 ///   those that improve [`cost`](Self::cost).
 ///
 /// An optimiser typically clones the implementor, calls [`set_param`](Self::set_param) with a candidate parameter
-/// value, reads [`cost`](Self::cost), and keeps the new value only if the cost is better.
+/// value, reads [`cost`](Self::cost), and keeps the new value only if the cost is not worse than the current one.
+/// The parameters are optimised one at a time, in index order, within the range given by
+/// [`param_range`](Self::param_range).
 ///
-/// An optimiser might also call [`set_freqs`](Self::set_freqs) with a candidate frequency vector depending on whether
-/// equilibrium frequencies are fixed or need to be optimised.
+/// Before optimising the parameters, the optimiser calls [`set_freqs`](Self::set_freqs) at most once, depending on
+/// whether equilibrium frequencies are fixed or need to be set. The frequencies are either left as they are or set to
+/// [`empirical_freqs`](Self::empirical_freqs) without comparing costs; maximum likelihood estimation is not
+/// implemented and falls back to the empirical frequencies.
 ///
 /// Throughout this trait, `parameters` are the axes the search moves along. They may be the model parameters
 /// themselves or combinations of them (e.g. ratios), which can
@@ -102,8 +106,7 @@ pub trait ModelSearchCost {
     /// alignment given the model and the tree.
     ///
     /// The optimisers maximise this value, so a score that should be minimised must be negated.
-    /// Likelihoods and log-likelihoods are maximised as they are, while a parsimony score is minimised and has to be
-    /// returned with a flipped sign.
+    /// Likelihoods and log-likelihoods are maximised as they are.
     fn cost(&self) -> f64;
 
     /// Returns the number of parameters/axes the model is optimised over, e.g. 1 (the transition/transversion ratio)
@@ -118,14 +121,22 @@ pub trait ModelSearchCost {
     /// The index must be in the range `[0, param_count())`.
     fn set_param(&mut self, param_idx: usize, value: f64);
 
-    /// Returns the valid range for a model parameter [min, max], inclusive, e.g. [0, f64::MAX] for rates, by its index
-    /// (`param_idx`). The index must be in the range `[0, param_count())`.
+    /// Returns the valid range for a model parameter [min, max], inclusive, e.g. `[f64::EPSILON, f64::MAX]`
+    /// ([`PARAM_RANGE_POSITIVE`]) for rates, by its index (`param_idx`). The index must be in the range
+    /// `[0, param_count())`.
+    ///
+    /// The model optimiser searches between `min` and the smaller of `max` and 100 times the current parameter value,
+    /// so the current value must lie within that interval. Negative and NaN proposals are clamped to 0, so parameters
+    /// that need negative values are not supported.
     fn param_range(&self, param_idx: usize) -> ParamRange;
 
     /// Returns the equilibrium frequencies of the characters in the model.
     fn freqs(&self) -> &FreqVector;
 
     /// Sets the equilibrium frequencies of the characters in the model.
+    ///
+    /// Returns an error if the model does not support the given frequencies, e.g. unequal frequencies for JC69 or K80,
+    /// or any frequencies for the TKF indel model.
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()>;
 
     /// Returns the empirical frequencies of the characters of the alignment that is associated with the cost.
