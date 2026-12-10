@@ -49,8 +49,18 @@ struct IncidentEdge {
     machine: EdgeMachine,
 }
 
+/// Per-context weight of a character, as reported by `prior`.
+fn prior_increments(prior: &impl NodePrior, params: &[f64]) -> Vec<f64> {
+    (0..1 << prior.context_bits())
+        .map(|context| prior.increment(context, params))
+        .collect()
+}
+
 /// Everything about the local neighbourhood of the node being re-estimated that
 /// is constant across alignment columns.
+///
+/// This includes the per-edge machines, the neighbours' presence patterns and the
+/// cached prior weights that the DP reuses for every column.
 struct NodeContext {
     edges: Vec<IncidentEdge>,
     /// `neighbour_has[edge]`: columns in which the fixed neighbour of `edge` has
@@ -59,10 +69,15 @@ struct NodeContext {
     /// Number of adjacent nodes with a character in each column (Dollo rule).
     adjacent_count: Vec<usize>,
     is_root: bool,
-    /// Multiplier of the root prior (1 for the root, 0 otherwise).
+    /// Multiplier of the root prior (1 at the root, 0 otherwise).
     root_prior_scale: f64,
     /// Multiplier of the edge parent prior (`-k_children`).
     parent_prior_scale: f64,
+    /// `root_prior_increment[context]`: weight of a character in that context, as
+    /// reported by the root prior.
+    root_prior_increment: Vec<f64>,
+    /// Same for the edge parent prior.
+    parent_prior_increment: Vec<f64>,
     /// Constant part of the objective (empty-sequence prior contributions).
     potential_base: f64,
 }
@@ -125,8 +140,16 @@ impl NodeContext {
         let k_children = tree.children(node).len();
         let root_prior_scale = if is_root { 1.0 } else { 0.0 };
         let parent_prior_scale = -(k_children as f64);
-        let potential_base = root_prior_scale * model.root_prior().base(model.params())
-            + parent_prior_scale * model.parent_prior().base(model.params());
+        let root_prior = model.root_prior();
+        let parent_prior = model.parent_prior();
+        let params = model.params();
+        let potential_base = root_prior_scale * root_prior.base(params)
+            + parent_prior_scale * parent_prior.base(params);
+        // Cache the per-character prior weights: they depend only on the model
+        // parameters and the persistent context, so they are computed once per
+        // re-estimation instead of once per DP transition.
+        let root_prior_increment = prior_increments(root_prior, params);
+        let parent_prior_increment = prior_increments(parent_prior, params);
 
         Ok(Self {
             edges,
@@ -135,6 +158,8 @@ impl NodeContext {
             is_root,
             root_prior_scale,
             parent_prior_scale,
+            root_prior_increment,
+            parent_prior_increment,
             potential_base,
         })
     }
@@ -239,14 +264,10 @@ fn transition<T: TransducerModel>(
         score += weight;
         new_machine_states[edge_idx] = state_idx;
     }
-    score += context.root_prior_scale
-        * model
-            .root_prior()
-            .increment(step.prev_root_ctx, step.v_has_char, model.params());
-    score += context.parent_prior_scale
-        * model
-            .parent_prior()
-            .increment(step.prev_parent_ctx, step.v_has_char, model.params());
+    if step.v_has_char {
+        score += context.root_prior_scale * context.root_prior_increment[step.prev_root_ctx];
+        score += context.parent_prior_scale * context.parent_prior_increment[step.prev_parent_ctx];
+    }
     let next_root_ctx = model
         .root_prior()
         .next_context(step.prev_root_ctx, step.v_has_char);

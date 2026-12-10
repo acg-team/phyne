@@ -70,15 +70,6 @@ pub trait NodePrior: Clone + Display {
     /// Contribution of every further character of a unit.
     fn step(&self, params: &[f64]) -> f64;
 
-    /// `(base, start, step)` in one value.
-    fn coefficients(&self, params: &[f64]) -> PriorCoefficients {
-        PriorCoefficients {
-            base: self.base(params),
-            start: self.start(params),
-            step: self.step(params),
-        }
-    }
-
     /// Number of persistent context bits this prior needs across columns.
     /// Stateless priors override this to `0`.
     fn context_bits(&self) -> usize {
@@ -92,31 +83,17 @@ pub trait NodePrior: Clone + Display {
     /// (sequence-length priors).
     fn next_context(&self, prev_context: usize, has_char: bool) -> usize;
 
-    /// Per-column increment given the previous context and current presence.
-    fn increment(&self, prev_context: usize, has_char: bool, params: &[f64]) -> f64 {
-        self.coefficients(params).increment(prev_context, has_char)
-    }
-}
-
-/// The linear coefficients of a [`NodePrior`].
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PriorCoefficients {
-    pub base: f64,
-    pub start: f64,
-    pub step: f64,
-}
-
-impl PriorCoefficients {
-    /// Per-column increment for these coefficients, given the current presence
-    /// and the prior's persistent `context` bit (bit 0: start vs continue).
-    pub fn increment(&self, prev_context: usize, has_char: bool) -> f64 {
-        if !has_char {
-            return 0.0;
-        }
+    /// Weight of a character at a column, given the persistent context.
+    ///
+    /// Gaps contribute nothing; the empty-sequence contribution is
+    /// [`NodePrior::base`]. The default pays `start` on the first character of a
+    /// unit (context bit 0 clear) and `step` afterwards, but a prior with more
+    /// context bits or another rule can override it.
+    fn increment(&self, prev_context: usize, params: &[f64]) -> f64 {
         if prev_context & 1 == 0 {
-            self.start
+            self.start(params)
         } else {
-            self.step
+            self.step(params)
         }
     }
 }
