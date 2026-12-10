@@ -12,5 +12,3 @@ mod tkf92;
 pub use tkf92::*;
 mod tkf92_alifritz;
 pub use tkf92_alifritz::*;
-
-// I can have a trait that is pairhmm, and another that is norm
