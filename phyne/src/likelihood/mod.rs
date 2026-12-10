@@ -17,15 +17,54 @@ pub static PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE: ParamRange = (f64::EPSILON, 1.0 
 /// Dummy parameter range for models without parameters.
 pub static PARAM_RANGE_DUMMY: ParamRange = (0.0, 0.0);
 
+/// A cost function that the tree optimisers can evaluate and update as the tree changes with a given fixed alignment
+/// and evolutionary model.
+///
+/// The `TreeSearchCost` trait is the interface between a concrete objective function (e.g. the phylogenetic
+/// log-likelihood under a substitution model, PIP or TKF, or a parsimony score) and the optimisers that search over
+/// trees:
+/// - [TopologyOptimiser](crate::optimisers::topo_optimiser::TopologyOptimiser), together with tree moves such as NNI
+///   or SPR, defined by [MoveOptimiser](crate::optimisers::move_optimiser::MoveOptimiser), proposes modified trees and
+///   keeps those that improve [`cost`](Self::cost).
+/// - [BranchOptimiser](crate::optimisers::blen_optimiser::BranchOptimiser) iterates through all branches and proposes
+///   new branch lengths, keeping those that improve [`cost`](Self::cost).
+///
+/// An optimiser typically clones the implementor, calls [`update_tree`](Self::update_tree) with a candidate tree,
+/// reads [`cost`](Self::cost), and keeps the candidate only if it is better.
+/// Implementors usually cache per-node intermediate results and recompute only the nodes that the new tree marks as
+/// dirty.
+///
+/// The optimisers always **maximise** the cost.
 pub trait TreeSearchCost {
-    // The optimisers will maximise the cost, so if the cost should be minimised instead, it should be negated.
-    // The likelihood or the log-likelihood are maximised, the parsimony score is minimised.
+    /// Returns the value of the cost function for the current tree, e.g. the log-likelihood of the alignment given the
+    /// model and the tree.
+    ///
+    /// The optimisers maximise this value, so a score that should be minimised must be negated.
+    /// Likelihoods and log-likelihoods are maximised as they are, while a parsimony score is minimised and has to be
+    /// returned with a flipped sign.
     fn cost(&self) -> f64;
-    // update_tree implies that the tree is a valid modification of the existing tree (e.g. an SPR move),
-    // and that the dirty_nodes are the nodes that have changed, but this is not enforced by the trait.
-    // TODO: enforce this in the trait.
+
+    /// Replaces the current tree with the given `tree` where the modified parts are marked as dirty.
+    ///
+    /// `tree` is expected to be a valid modification of the current tree (e.g. the result of an SPR or NNI move or a
+    /// branch length change). Its dirty set (`tree.dirty`) must contain every node whose subtree, branch length or
+    /// neighbourhood changed. Implementations use it to recompute only the affected nodes on the next call to
+    /// [`cost`](Self::cost), and then clear it.
+    /// This is not enforced by the trait, so passing a tree that is not a valid modification of the existing tree or
+    /// a tree with a wrong dirty set results in a stale or incorrect cost.
     fn update_tree(&mut self, tree: Tree);
+
+    /// Returns the tree that the cost is currently computed for.
+    ///
+    /// This is the tree that was most recently set with [`update_tree`](Self::update_tree) (or the initial tree).
+    /// Optimisers clone it to build candidate trees.
     fn tree(&self) -> &Tree;
+
+    /// Returns whether branch lengths are meaningful for this cost and should be optimised.
+    ///
+    /// When `true` (the default), the topology optimisers re-optimise the branch length at the moved location after
+    /// each tree move, and run a full branch length optimisation after every pass over the tree. Costs that do not
+    /// depend on branch lengths, such as the Dollo parsimony score, should return `false` to skip unnecessary work.
     fn blen_optimisation(&self) -> bool {
         true
     }
