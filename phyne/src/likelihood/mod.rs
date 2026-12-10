@@ -70,30 +70,57 @@ pub trait TreeSearchCost {
     }
 }
 
-/// Provides functionality needed by the
-/// [ModelOptimiser](crate::optimisers::model_optimiser::ModelOptimiser) to optimise the model
-/// parameters under a fixed tree and alignment.
+/// A cost function that the model optimisers can evaluate and update as the model parameters change with a given fixed
+/// tree and alignment.
 ///
-/// Throughout this trait, `parameters` are the axes the search moves along. They may be
-/// the model parameters themselves or combinations of them (e.g. ratios), which can
+/// The `ModelSearchCost` trait is the interface between a concrete parametrised objective function (e.g. the
+/// phylogenetic likelihood under a substitution model, PIP or TKF) and the optimiser that searches over the model
+/// parameter space:
+/// - [ModelOptimiser](crate::optimisers::model_optimiser::ModelOptimiser) proposes new parameter values and keeps
+///   those that improve [`cost`](Self::cost).
+///
+/// An optimiser typically clones the implementor, calls [`set_param`](Self::set_param) with a candidate parameter
+/// value, reads [`cost`](Self::cost), and keeps the new value only if the cost is better.
+///
+/// An optimiser might also call [`set_freqs`](Self::set_freqs) with a candidate frequency vector depending on whether
+/// equilibrium frequencies are fixed or need to be optimised.
+///
+/// Throughout this trait, `parameters` are the axes the search moves along. They may be the model parameters
+/// themselves or combinations of them (e.g. ratios), which can
 /// speed up optimisation if there are constraints between parameters.
+///
+/// The optimisers always **maximise** the cost.
 pub trait ModelSearchCost {
-    /// The cost function definition for model search, e.g. the likelihood of the alignment given the model and the tree.
-    /// The optimisers will maximise the cost, so if the cost should be minimised instead, it should be negated.
-    /// The likelihood or the log-likelihood are maximised, the parsimony score is minimised.
+    /// Returns the value of the cost function for the current model parameters, e.g. the log-likelihood of the
+    /// alignment given the model and the tree.
+    ///
+    /// The optimisers maximise this value, so a score that should be minimised must be negated.
+    /// Likelihoods and log-likelihoods are maximised as they are, while a parsimony score is minimised and has to be
+    /// returned with a flipped sign.
     fn cost(&self) -> f64;
-    /// Returns the number of parameters/axes the model is optimised over.
+
+    /// Returns the number of parameters/axes the model is optimised over, e.g. 1 (the transition/transversion ratio)
+    /// for the K80 substitution model, 2 (insertion and deletion rates) for PIP with the WAG model.
     fn param_count(&self) -> usize;
-    /// Returns a parameter value or a combination of parameter values (e.g. ratio or sum).
+
+    /// Returns a parameter value or a combination of parameter values (e.g. ratio or sum) by its index (`param_idx`).
+    /// The index must be in the range `[0, param_count())`.
     fn param(&self, param_idx: usize) -> f64;
-    /// Sets a parameter value or a combination of parameter values (e.g. ratio or sum).
+
+    /// Sets a parameter value or a combination of parameter values (e.g. ratio or sum) by its index (`param_idx`).
+    /// The index must be in the range `[0, param_count())`.
     fn set_param(&mut self, param_idx: usize, value: f64);
-    /// Returns the valid range for a model parameter [min, max], inclusive.
+
+    /// Returns the valid range for a model parameter [min, max], inclusive, e.g. [0, f64::MAX] for rates, by its index
+    /// (`param_idx`). The index must be in the range `[0, param_count())`.
     fn param_range(&self, param_idx: usize) -> ParamRange;
-    /// Returns the equilibrium distribution of the characters in the model.
+
+    /// Returns the equilibrium frequencies of the characters in the model.
     fn freqs(&self) -> &FreqVector;
-    /// Sets the equilibrium distribution of the characters in the model.
+
+    /// Sets the equilibrium frequencies of the characters in the model.
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()>;
+
     /// Returns the empirical frequencies of the characters of the alignment that is associated with the cost.
     fn empirical_freqs(&self) -> FreqVector;
 }
