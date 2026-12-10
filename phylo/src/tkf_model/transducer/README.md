@@ -61,10 +61,12 @@ logl = ln_root_prior(root)
      + Σ_edges [ ln_path_score(edge_machine, columns) − edge_normalizer(parent) ]
 ```
 
-`TransducerModelInfo` caches, per node/edge: the built `PairMachine`, the
-compressed `PairState` columns and the post-normalisation `ln_edge`, with a
-validity bitset invalidated on parameter/tree changes. The root prior is not
-cached: it is evaluated from the root's current mapping.
+`TransducerModelInfo` caches, per node/edge, the built `PairMachine` and the
+post-normalisation `ln_edge`, under two validity sets: a machine depends only on
+the parameters and the branch length, so it survives sequence re-estimation,
+while `ln_edge` also depends on the MSA (edge columns and the parent's mapping).
+The edge columns are projected on demand and the root prior is evaluated from
+the root's current mapping, so neither is cached.
 
 ## 4. Normalisation and root priors (what we learned)
 

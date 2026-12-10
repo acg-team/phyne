@@ -36,19 +36,23 @@ lazy_static! {
 /// Cached temporary values for [`TransducerIndelCost`].
 ///
 /// All values are indexed by node, where the entry for a node describes the edge
-/// above it (the root has no edge, so its entry is unused). Values are recomputed
-/// lazily when the model parameters change (all nodes invalidated) or when a
-/// branch changes (the affected nodes invalidated).
+/// above it (the root has no edge, so its entry is unused).
+///
+/// Two validity sets keep the caches independent:
+/// - `machines_valid` depends only on the model parameters and branch lengths,
+///   so re-estimating a sequence keeps the machine cache intact;
+/// - `valid` additionally depends on the MSA (the edge columns and the parent's
+///   mapping), so sequence changes invalidate it.
 #[derive(Clone, Debug)]
 pub struct TransducerModelInfo {
     /// The transducer built for the edge above each node (cached because e.g.
     /// finite-state continuous-time models may need ODE integration).
     machines: Vec<Option<PairMachine>>,
-    /// The both-gap-removed pairwise alignment columns of the edge above each node.
-    columns: Vec<Vec<PairState>>,
+    /// Whether the cached machine for a node is current (params + branch length).
+    machines_valid: FixedBitSet,
     /// Log conditional `P(child | parent)` of the edge above each node.
     ln_edge: Vec<f64>,
-    /// Whether the cached temporary values for a node are up to date.
+    /// Whether the cached edge score for a node is current (MSA + params + blen).
     valid: FixedBitSet,
 }
 
@@ -57,7 +61,7 @@ impl TransducerModelInfo {
         let n_nodes = phylo.tree.len();
         TransducerModelInfo {
             machines: vec![None; n_nodes],
-            columns: vec![Vec::new(); n_nodes],
+            machines_valid: FixedBitSet::with_capacity(n_nodes),
             ln_edge: vec![0.0; n_nodes],
             valid: FixedBitSet::with_capacity(n_nodes),
         }
@@ -115,17 +119,22 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
             .tree
             .parent(node)
             .expect("only the root has no parent");
-        let time = self.phylo.tree.node(node).blen;
-        let machine = self.model.machine(time);
         let columns = pairwise_columns(&self.phylo, node, &parent);
         let parent_mapping = self.phylo.msa.ancestral_map(&parent);
-        let ln_edge = ln_path_score(&machine, &columns, Accum::Forward)
-            - self.model.edge_normalizer(parent_mapping);
 
         let mut info = self.info.borrow_mut();
+        if !info.machines_valid[node_id] {
+            info.machines[node_id] = Some(self.model.machine(self.phylo.tree.node(node).blen));
+            info.machines_valid.set(node_id, true);
+        }
+        let ln_edge = {
+            let machine = info.machines[node_id]
+                .as_ref()
+                .expect("the machine was built above");
+            ln_path_score(machine, &columns, Accum::Forward)
+                - self.model.edge_normalizer(parent_mapping)
+        };
         info.ln_edge[node_id] = ln_edge;
-        info.columns[node_id] = columns;
-        info.machines[node_id] = Some(machine);
         info.valid.set(node_id, true);
     }
 
@@ -201,7 +210,9 @@ impl<T: TransducerModel, AA: AncestralAlignment> ModelSearchCost for TransducerI
 
     fn set_param(&mut self, param: usize, value: f64) {
         self.model.set_param(param, value);
-        self.info.borrow_mut().valid.clear();
+        let mut info = self.info.borrow_mut();
+        info.valid.clear();
+        info.machines_valid.clear();
     }
 
     fn param_range(&self, param: usize) -> ParamRange {
@@ -225,9 +236,26 @@ impl<T: TransducerModel, AA: AncestralAlignment> TreeSearchCost for TransducerIn
     }
 
     fn update_tree(&mut self, tree: Tree) {
+        // A topology change (e.g. NNI) also changes which nodes are adjacent, so
+        // the ancestral sequences would have to be re-estimated before the edge
+        // scores can be refreshed. That is not implemented yet.
+        if self
+            .phylo
+            .tree
+            .postorder()
+            .iter()
+            .any(|node| self.phylo.tree.parent(node) != tree.parent(node))
+        {
+            unimplemented!(
+                "TransducerIndelCost does not support tree updates that change the \
+                 topology (e.g. NNI): the ancestral sequences would have to be re-estimated"
+            );
+        }
+
         let mut info = self.info.borrow_mut();
         for idx in tree.dirty.ones() {
             info.valid.set(idx, false);
+            info.machines_valid.set(idx, false);
         }
         drop(info);
         self.phylo.tree = tree;
@@ -308,5 +336,24 @@ mod private_tests {
         let after = cost.logl();
         assert!(after.is_finite());
         assert_ne!(before, after);
+    }
+
+    #[test]
+    fn sequence_reestimation_keeps_the_machine_cache() {
+        let mut cost = test_cost();
+        cost.logl();
+        let n_machines = cost.info.borrow().machines_valid.ones().count();
+        assert!(n_machines > 0, "logl must populate the machine cache");
+
+        // The MSA changes, the branch lengths and parameters do not.
+        let internal = cost.phylo().tree.by_id("I1").idx;
+        cost.reestimate_node(&internal).unwrap();
+        assert_eq!(cost.info.borrow().valid.ones().count(), 0);
+        assert_eq!(cost.info.borrow().machines_valid.ones().count(), n_machines);
+
+        // Parameters affect the machines themselves.
+        cost.set_param(2, 0.3);
+        assert_eq!(cost.info.borrow().valid.ones().count(), 0);
+        assert_eq!(cost.info.borrow().machines_valid.ones().count(), 0);
     }
 }
