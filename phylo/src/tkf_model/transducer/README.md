@@ -57,8 +57,8 @@ Two TKF92 [`PairMachine`] strategies live here:
 ## 3. Likelihood assembly
 
 ```
-logl = ln_root_prior(root)
-     + Σ_edges [ ln_path_score(edge_machine, columns) − edge_normalizer(parent) ]
+logl = ln P(root)
+     + Σ_edges [ ln_path_score(edge_machine, columns) − ln P(parent) ]
 ```
 
 `TransducerModelInfo` caches, per node/edge, the built `EdgeMachine` and the
@@ -73,8 +73,8 @@ the root's current mapping, so neither is cached.
 ### Conditional normalisation
 
 A per-edge score is only a probability if it is conditioned on the parent.
-`edge_normalizer(parent)` removes the parent's fragment-length factors that a
-machine built with joint/equilibrium factors re-charges:
+The parent prior (the edge normaliser) removes the parent's fragment-length
+factors that a machine built with joint/equilibrium factors re-charges:
 
 - **FragmentAware** normaliser: `Σ_f [ln(1−r) + (L_f−1)·ln r]`, i.e.
   `∏(1−r) r^{L_f−1}` over the parent's fragments.
@@ -231,7 +231,7 @@ The DP is written once over `Vec<Component>`.
   best expressed as a **reweighting of the edge machine's transitions**
   (`(prev_tape0, curr_tape0)`), so it is already part of the machine used by
   the DP. Alternatively, an explicit per-edge state tracking the previous event.
-- Cautions: the current fixed-MASA `edge_normalizer` uses runs of *present
+- Cautions: the current fixed-MASA parent prior uses runs of *present
   columns*, which does not force `M→D` boundaries; the faithful TKF92 norm must
   use the M/D event runs. Root fragmentation is ambiguous for a generative root
   prior (a free fragment prior marginalises to SeqLen).

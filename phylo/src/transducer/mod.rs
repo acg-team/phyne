@@ -5,7 +5,7 @@
 //! internal sequences are observed, so
 //!
 //! ```text
-//! ln P(alignment, tree) = ln_root_prior(root_len) + sum_edges ln P(child | parent, t_edge)
+//! ln P(alignment, tree) = ln P(root) + sum_edges ln P(child | parent, t_edge)
 //! ```
 //!
 //! Each edge conditional `P(child | parent, t)` is the score of a
@@ -226,35 +226,28 @@ pub trait TransducerModel: Clone + Display {
     fn param_range(&self, idx: usize) -> ParamRange;
 
     /// Strategy generating the root-sequence prior. Defaults to [`ZeroPrior`].
+    ///
+    /// The prior is evaluated on the root's mapping (its observed presence
+    /// pattern; an empty mapping means an empty root). The transducer is
+    /// content-independent (indel-only), and substitutions are scored separately.
     fn root_prior(&self) -> &impl NodePrior {
         &ZeroPrior
     }
 
     /// Strategy producing the edge parent prior (normaliser). Defaults to
     /// [`ZeroPrior`], i.e. no normalisation.
-    fn parent_prior(&self) -> &impl NodePrior {
-        &ZeroPrior
-    }
-
-    /// Log prior of the root sequence, given the root's mapping (its observed
-    /// presence pattern; an empty mapping means an empty root). The transducer is
-    /// content-independent (indel-only), and substitutions are scored separately.
-    fn ln_root_prior(&self, root_mapping: &Mapping) -> f64 {
-        self.root_prior().ln_prior(root_mapping, self.params())
-    }
-
-    /// Log-normalizer applied to each edge score given the *parent*'s mapping,
-    /// so that `P(child | parent)` is properly conditioned. The edge
-    /// score becomes `ln P(child | parent) = path_score - edge_normalizer(...)`.
-    /// Defaults to no normalization.
+    ///
+    /// The prior is evaluated on the parent's mapping and its log value is
+    /// subtracted from every edge score, so that `P(child | parent)` is properly
+    /// conditioned.
     ///
     /// Models whose per-edge scoring re-counts the parent's fragment-length
     /// factors (e.g. the BAli-Phy-style TKF transducer adds `(1-r) r^(L-1)` for
-    /// every inherited Match/Delete fragment) should subtract the same factors
-    /// here, since the parent sequence was already charged for them by its own
-    /// prior / ancestral edge.
-    fn edge_normalizer(&self, parent_mapping: &Mapping) -> f64 {
-        self.parent_prior().ln_prior(parent_mapping, self.params())
+    /// every inherited Match/Delete fragment) should return a prior that
+    /// subtracts the same factors, since the parent sequence was already charged
+    /// for them by its own prior / ancestral edge.
+    fn parent_prior(&self) -> &impl NodePrior {
+        &ZeroPrior
     }
 }
 
@@ -309,8 +302,18 @@ mod private_tests {
             Accum::Forward,
         );
         assert!(score.is_finite());
-        assert_eq!(model.ln_root_prior(&mapping_from_fragments(&[])), 0.0);
-        assert_eq!(model.ln_root_prior(&mapping_from_fragments(&[2, 2])), 0.0);
+        assert_eq!(
+            model
+                .root_prior()
+                .ln_prior(&mapping_from_fragments(&[]), model.params()),
+            0.0
+        );
+        assert_eq!(
+            model
+                .root_prior()
+                .ln_prior(&mapping_from_fragments(&[2, 2]), model.params()),
+            0.0
+        );
         assert_eq!(model.params(), &[1.0]);
     }
 }

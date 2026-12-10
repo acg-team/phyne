@@ -115,7 +115,7 @@ mod private_tests {
     use crate::tkf_model::tkf92::blocks_of_alignment;
     use crate::tkf_model::{TKF92FixedIndelCostBuilder, TKF92IndelCostBuilder};
     use crate::transducer::{
-        logsumexp, mapping_from_fragments, TransducerIndelCostBuilder, TransducerModel,
+        logsumexp, mapping_from_fragments, NodePrior, TransducerIndelCostBuilder, TransducerModel,
     };
     use crate::tree::tree_parser::from_newick;
     use crate::tree::NodeIdx;
@@ -198,7 +198,10 @@ mod private_tests {
         let r = model.r();
         // Empty root: immortal link spawns no fragment.
         assert_relative_eq!(
-            model.ln_root_prior(&mapping_from_fragments(&[])).exp(),
+            model
+                .root_prior()
+                .ln_prior(&mapping_from_fragments(&[]), model.params())
+                .exp(),
             1.0 - q,
             epsilon = 1e-12
         );
@@ -208,7 +211,8 @@ mod private_tests {
             let expected = (1.0 - q) * (q * (1.0 - r)).powi(m as i32);
             assert_relative_eq!(
                 model
-                    .ln_root_prior(&mapping_from_fragments(&fragments))
+                    .root_prior()
+                    .ln_prior(&mapping_from_fragments(&fragments), model.params())
                     .exp(),
                 expected,
                 epsilon = 1e-12
@@ -218,7 +222,8 @@ mod private_tests {
             let expected_one = (1.0 - q) * q * (1.0 - r) * r.powi((m - 1) as i32);
             assert_relative_eq!(
                 model
-                    .ln_root_prior(&mapping_from_fragments(&one_fragment))
+                    .root_prior()
+                    .ln_prior(&mapping_from_fragments(&one_fragment), model.params())
                     .exp(),
                 expected_one,
                 epsilon = 1e-12
@@ -457,7 +462,7 @@ mod private_tests {
 
     /// Root prior reconstructed from the fixed-fragmentation cost. Uses the
     /// observed root runs only; there is no integration over fragmentations.
-    fn ln_root_prior(phylo: &PhyloInfo<MASA>, params: &[f64]) -> f64 {
+    fn fixed_root_prior(phylo: &PhyloInfo<MASA>, params: &[f64]) -> f64 {
         let (helper, fragment_ends) = prior_helper(&node_row(phylo, &phylo.tree.root), &[]);
         fixed_prior_from_helper(&helper, &fragment_ends, params)
     }
@@ -477,7 +482,7 @@ mod private_tests {
     /// Whole-tree transducer logl reconstructed from the per-edge
     /// fixed-fragmentation sums plus the root's observed-run prior.
     fn predicted_transducer_logl(phylo: &PhyloInfo<MASA>, params: &[f64]) -> f64 {
-        let mut total = ln_root_prior(phylo, params);
+        let mut total = fixed_root_prior(phylo, params);
         for node in phylo.tree.preorder() {
             if *node == phylo.tree.root {
                 continue;

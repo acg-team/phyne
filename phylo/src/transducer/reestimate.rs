@@ -538,10 +538,10 @@ mod private_tests {
         let mapping = mapping_from_presence(assignment);
         let mut total = 0.0;
         if is_root {
-            total += model.ln_root_prior(&mapping);
+            total += model.root_prior().ln_prior(&mapping, model.params());
         }
         let k_children = tree.children(node).len();
-        total -= (k_children as f64) * model.edge_normalizer(&mapping);
+        total -= (k_children as f64) * model.parent_prior().ln_prior(&mapping, model.params());
 
         let mut edges = Vec::with_capacity(tree.children(node).len() + usize::from(!is_root));
         if !is_root {

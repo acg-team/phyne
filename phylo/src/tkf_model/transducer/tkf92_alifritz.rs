@@ -141,7 +141,7 @@ mod private_tests {
     use crate::transducer::tkf::{
         logprob_of_seqlen, FragmentAwarePrior, FragmentLengthPrior, SeqLenPrior, TKF92Transducer,
     };
-    use crate::transducer::{mapping_from_fragments, TransducerModel};
+    use crate::transducer::{mapping_from_fragments, NodePrior, TransducerModel};
 
     #[test]
     fn machine_has_three_emitting_states() {
@@ -253,14 +253,18 @@ mod private_tests {
         let q = model.lambda() / model.mu();
         let r = model.r();
         assert_relative_eq!(
-            model.ln_root_prior(&mapping_from_fragments(&[])),
+            model
+                .root_prior()
+                .ln_prior(&mapping_from_fragments(&[]), model.params()),
             (1.0 - q).ln(),
             epsilon = 1e-12
         );
         for fragments in [vec![6usize], vec![2, 3, 1], vec![1, 1, 1, 1, 1, 1]] {
             let len: usize = fragments.iter().sum();
             assert_relative_eq!(
-                model.ln_root_prior(&mapping_from_fragments(&fragments)),
+                model
+                    .root_prior()
+                    .ln_prior(&mapping_from_fragments(&fragments), model.params()),
                 logprob_of_seqlen(q, r, len),
                 epsilon = 1e-12
             );
@@ -276,7 +280,9 @@ mod private_tests {
         let fragments = vec![2usize, 1, 3];
         let len: usize = fragments.iter().sum();
         assert_relative_eq!(
-            model.edge_normalizer(&mapping_from_fragments(&fragments)),
+            model
+                .parent_prior()
+                .ln_prior(&mapping_from_fragments(&fragments), model.params()),
             logprob_of_seqlen(q, r, len),
             epsilon = 1e-12
         );
@@ -296,19 +302,25 @@ mod private_tests {
         // roots of length one; for longer/fragmented roots they differ.
         for fragments in [vec![2usize, 2], vec![3, 1], vec![4]] {
             assert_ne!(
-                frag.ln_root_prior(&mapping_from_fragments(&fragments)),
-                len.ln_root_prior(&mapping_from_fragments(&fragments))
+                frag.root_prior()
+                    .ln_prior(&mapping_from_fragments(&fragments), frag.params()),
+                len.root_prior()
+                    .ln_prior(&mapping_from_fragments(&fragments), len.params())
             );
             assert_ne!(
-                frag.edge_normalizer(&mapping_from_fragments(&fragments)),
-                len.edge_normalizer(&mapping_from_fragments(&fragments))
+                frag.parent_prior()
+                    .ln_prior(&mapping_from_fragments(&fragments), frag.params()),
+                len.parent_prior()
+                    .ln_prior(&mapping_from_fragments(&fragments), len.params())
             );
         }
         // A single fragment of length one: both priors coincide.
         let fragments = vec![1usize];
         assert_relative_eq!(
-            frag.ln_root_prior(&mapping_from_fragments(&fragments)),
-            len.ln_root_prior(&mapping_from_fragments(&fragments)),
+            frag.root_prior()
+                .ln_prior(&mapping_from_fragments(&fragments), frag.params()),
+            len.root_prior()
+                .ln_prior(&mapping_from_fragments(&fragments), len.params()),
             epsilon = 1e-12
         );
     }
@@ -435,7 +447,9 @@ mod private_tests {
         let ln_z = normalizer_z_for_length_one_parent(&machine).ln();
         // Observed single-column homolog edge (parent char aligned to child char).
         let ln_w_edge = machine.ln_start(0) + machine.ln_end(0);
-        let ln_root = model.ln_root_prior(&mapping_from_fragments(&[1]));
+        let ln_root = model
+            .root_prior()
+            .ln_prior(&mapping_from_fragments(&[1]), model.params());
         let ln_normalized = ln_root + 2.0 * (ln_w_edge - ln_z);
 
         let tree = tree!("(A:1.0,B:1.0)R;");

@@ -5,7 +5,7 @@
 //! edges:
 //!
 //! ```text
-//! ln P(alignment, tree) = ln_root_prior(root_len) + sum_edges ln P(child | parent, t_edge)
+//! ln P(alignment, tree) = ln P(root) + sum_edges ln P(child | parent, t_edge)
 //! ```
 //!
 //! Every edge conditional is the score of the transducer built by the model for
@@ -23,7 +23,7 @@ use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::FreqVector;
 use crate::transducer::{
-    ln_path_score, Accum, EdgeMachine, PairState, ReestimateResult, TransducerModel,
+    ln_path_score, Accum, EdgeMachine, NodePrior, PairState, ReestimateResult, TransducerModel,
 };
 use crate::tree::NodeIdx;
 use crate::tree::NodeIdx::{Internal, Leaf};
@@ -132,7 +132,10 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
                 .as_ref()
                 .expect("the machine was built above");
             ln_path_score(machine, &columns, Accum::Forward)
-                - self.model.edge_normalizer(parent_mapping)
+                - self
+                    .model
+                    .parent_prior()
+                    .ln_prior(parent_mapping, self.model.params())
         };
         info.ln_edge[node_id] = ln_edge;
         info.valid.set(node_id, true);
@@ -146,7 +149,10 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
         }
         let info = self.info.borrow();
         let root_mapping = self.phylo.msa.ancestral_map(&self.phylo.tree.root);
-        self.model.ln_root_prior(root_mapping) + info.ln_edge.iter().sum::<f64>()
+        self.model
+            .root_prior()
+            .ln_prior(root_mapping, self.model.params())
+            + info.ln_edge.iter().sum::<f64>()
     }
 
     /// Re-estimates the ancestral sequence at `node` by Viterbi over the
