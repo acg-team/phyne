@@ -21,7 +21,7 @@ use fixedbitset::FixedBitSet;
 
 use crate::alignment::{AncestralAlignment, Mapping};
 use crate::phylo_info::PhyloInfo;
-use crate::transducer::{EdgeMachine, NodePrior, PairState, TransducerModel};
+use crate::transducer::{EdgeMachine, NodePrior, PairState, TransducerIndelCost, TransducerModel};
 use crate::tree::NodeIdx;
 use crate::{bail, Result};
 
@@ -61,11 +61,10 @@ fn prior_increments(prior: &impl NodePrior, params: &[f64]) -> Vec<f64> {
 ///
 /// This includes the per-edge machines, the neighbours' presence patterns and the
 /// cached prior weights that the DP reuses for every column.
-struct NodeContext {
+struct NodeContext<'a> {
     edges: Vec<IncidentEdge>,
-    /// `neighbour_has[edge]`: columns in which the fixed neighbour of `edge` has
-    /// a character.
-    neighbour_has: Vec<FixedBitSet>,
+    /// Mapping of the fixed neighbour of each edge (same order as `edges`).
+    neighbour_mappings: Vec<&'a Mapping>,
     /// Number of adjacent nodes with a character in each column (Dollo rule).
     adjacent_count: Vec<usize>,
     is_root: bool,
@@ -82,11 +81,12 @@ struct NodeContext {
     potential_base: f64,
 }
 
-impl NodeContext {
+impl<'a> NodeContext<'a> {
     fn new<T: TransducerModel, AA: AncestralAlignment>(
-        phylo: &PhyloInfo<AA>,
+        phylo: &'a PhyloInfo<AA>,
         model: &T,
         node: &NodeIdx,
+        machines: &[(NodeIdx, EdgeMachine)],
     ) -> Result<Self> {
         if let NodeIdx::Leaf(_) = node {
             bail!(AncestralAlignment, "cannot re-estimate a leaf node: {node}");
@@ -96,43 +96,45 @@ impl NodeContext {
         let n_columns = phylo.msa.len();
         let is_root = node == &tree.root;
 
+        // Reuse an already-built machine when the caller provides one (the edge
+        // above a node is keyed by that node, since it uses the node's blen).
+        let machine_for = |key: &NodeIdx, blen: f64| {
+            machines
+                .iter()
+                .find(|(cached, _)| cached == key)
+                .map(|(_, machine)| machine.clone())
+                .unwrap_or_else(|| model.edge_machine(blen))
+        };
+
         let mut edges = Vec::with_capacity(tree.children(node).len() + usize::from(!is_root));
         if !is_root {
             let parent = tree.parent(node).expect("non-root node has a parent");
             edges.push(IncidentEdge {
                 neighbor: parent,
                 v_is_parent: false,
-                machine: model.edge_machine(tree.node(node).blen),
+                machine: machine_for(node, tree.node(node).blen),
             });
         }
         for child in tree.children(node) {
             edges.push(IncidentEdge {
                 neighbor: *child,
                 v_is_parent: true,
-                machine: model.edge_machine(tree.node(child).blen),
+                machine: machine_for(child, tree.node(child).blen),
             });
         }
         if edges.is_empty() {
             bail!(AncestralAlignment, "node {node} has no incident edges");
         }
 
-        let neighbour_has: Vec<FixedBitSet> = edges
+        let neighbour_mappings: Vec<&Mapping> = edges
             .iter()
-            .map(|edge| {
-                let mut bits = FixedBitSet::with_capacity(n_columns);
-                for site in 0..n_columns {
-                    if crate::transducer::cost::has_char(phylo, &edge.neighbor, site) {
-                        bits.insert(site);
-                    }
-                }
-                bits
-            })
+            .map(|edge| crate::transducer::cost::mapping(phylo, &edge.neighbor))
             .collect();
         let adjacent_count: Vec<usize> = (0..n_columns)
             .map(|site| {
-                neighbour_has
+                neighbour_mappings
                     .iter()
-                    .filter(|has| has.contains(site))
+                    .filter(|mapping| mapping[site].is_some())
                     .count()
             })
             .collect();
@@ -153,7 +155,7 @@ impl NodeContext {
 
         Ok(Self {
             edges,
-            neighbour_has,
+            neighbour_mappings,
             adjacent_count,
             is_root,
             root_prior_scale,
@@ -234,7 +236,7 @@ struct Step<'a> {
 }
 
 fn transition<T: TransducerModel>(
-    context: &NodeContext,
+    context: &NodeContext<'_>,
     space: &StateSpace,
     model: &T,
     step: &Step<'_>,
@@ -242,7 +244,7 @@ fn transition<T: TransducerModel>(
     let mut score = 0.0;
     let mut new_machine_states = step.machine_states.to_vec();
     for (edge_idx, edge) in context.edges.iter().enumerate() {
-        let neighbor_has_char = context.neighbour_has[edge_idx].contains(step.site);
+        let neighbor_has_char = context.neighbour_mappings[edge_idx][step.site].is_some();
         let (parent_has_char, child_has_char) = if edge.v_is_parent {
             (step.v_has_char, neighbor_has_char)
         } else {
@@ -282,7 +284,7 @@ fn transition<T: TransducerModel>(
 
 /// Runs one Viterbi column, filling `next` and the backpointers for `site`.
 fn viterbi_step<T: TransducerModel>(
-    context: &NodeContext,
+    context: &NodeContext<'_>,
     space: &StateSpace,
     model: &T,
     site: usize,
@@ -321,7 +323,7 @@ fn viterbi_step<T: TransducerModel>(
 
 /// Adds the per-edge end weights and the potential base to every final state,
 /// returning the best score and state.
-fn finalize(context: &NodeContext, space: &StateSpace, scores: &[f64]) -> Option<(f64, usize)> {
+fn finalize(context: &NodeContext<'_>, space: &StateSpace, scores: &[f64]) -> Option<(f64, usize)> {
     let mut best_score = f64::NEG_INFINITY;
     let mut best_state = usize::MAX;
     for (state, &score) in scores.iter().enumerate() {
@@ -369,7 +371,7 @@ fn backtrack(
 /// Runs the Viterbi DP over all columns, returning the best score and `v`'s
 /// presence bit per column.
 fn viterbi<T: TransducerModel>(
-    context: &NodeContext,
+    context: &NodeContext<'_>,
     space: &StateSpace,
     model: &T,
     n_columns: usize,
@@ -403,13 +405,58 @@ fn mapping_from_presence(has_char: &FixedBitSet) -> Mapping {
     mapping
 }
 
-/// Re-estimates the ancestral sequence at `node` and updates the MSA in place.
+/// Re-estimates the ancestral sequence at `node` and updates the MSA in place,
+/// building the incident edge machines from the model.
+///
+/// Only used by the tests; the cost re-estimation path reuses its machine cache.
+#[cfg(test)]
 pub(crate) fn reestimate_node<T: TransducerModel, AA: AncestralAlignment>(
     phylo: &mut PhyloInfo<AA>,
     model: &T,
     node: &NodeIdx,
 ) -> Result<ReestimateResult> {
-    let context = NodeContext::new(phylo, model, node)?;
+    reestimate_with_machines(phylo, model, node, &[])
+}
+
+/// Re-estimates nodes of a [`TransducerIndelCost`], borrowing it so the cost's
+/// edge-machine cache can be reused (analogous to the TKF
+/// `EdgeSeqsReestimator`).
+///
+/// [`TransducerIndelCost`]: crate::transducer::TransducerIndelCost
+pub struct Reestimator<'a, T: TransducerModel, AA: AncestralAlignment> {
+    cost: &'a mut TransducerIndelCost<T, AA>,
+}
+
+impl<'a, T: TransducerModel, AA: AncestralAlignment> Reestimator<'a, T, AA> {
+    /// Creates a re-estimator for the given cost.
+    pub fn new(cost: &'a mut TransducerIndelCost<T, AA>) -> Self {
+        Self { cost }
+    }
+
+    /// Re-estimates the ancestral sequence at `node` in place, reusing the
+    /// cost's cached machines where possible.
+    pub fn reestimate(&mut self, node: &NodeIdx) -> Result<ReestimateResult> {
+        let machines = {
+            let mut info = self.cost.info.borrow_mut();
+            info.machines_for(&self.cost.phylo, &self.cost.model, node)
+        };
+        let result =
+            reestimate_with_machines(&mut self.cost.phylo, &self.cost.model, node, &machines)?;
+        self.cost.info.borrow_mut().invalidate();
+        Ok(result)
+    }
+}
+
+/// Re-estimation core: like [`reestimate_node`], but reuses the given
+/// `(node, machine)` pairs. A pair applies to the edge whose branch length
+/// belongs to the keyed node.
+fn reestimate_with_machines<T: TransducerModel, AA: AncestralAlignment>(
+    phylo: &mut PhyloInfo<AA>,
+    model: &T,
+    node: &NodeIdx,
+    machines: &[(NodeIdx, EdgeMachine)],
+) -> Result<ReestimateResult> {
+    let context = NodeContext::new(phylo, model, node, machines)?;
     let root_bits = if context.is_root {
         model.root_prior().context_bits()
     } else {
@@ -528,17 +575,34 @@ mod private_tests {
         neighbours
     }
 
-    fn is_dollo_feasible<AA: AncestralAlignment>(
+    fn presence_bits<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>, node: &NodeIdx) -> FixedBitSet {
+        crate::transducer::cost::mapping(phylo, node)
+            .iter()
+            .enumerate()
+            .filter_map(|(site, position)| position.is_some().then_some(site))
+            .collect()
+    }
+
+    /// Presence of the fixed neighbours of `node`, computed once per node.
+    fn neighbour_presence<AA: AncestralAlignment>(
         phylo: &PhyloInfo<AA>,
         node: &NodeIdx,
-        assignment: &FixedBitSet,
-    ) -> bool {
-        let neighbours = neighbours(phylo, node);
+    ) -> Vec<(NodeIdx, FixedBitSet)> {
+        neighbours(phylo, node)
+            .into_iter()
+            .map(|neighbor| {
+                let bits = presence_bits(phylo, &neighbor);
+                (neighbor, bits)
+            })
+            .collect()
+    }
+
+    fn is_dollo_feasible(assignment: &FixedBitSet, presence: &[(NodeIdx, FixedBitSet)]) -> bool {
         for site in 0..assignment.len() {
             if !assignment.contains(site) {
-                let adjacent_chars = neighbours
+                let adjacent_chars = presence
                     .iter()
-                    .filter(|neighbor| crate::transducer::cost::has_char(phylo, neighbor, site))
+                    .filter(|(_, has)| has.contains(site))
                     .count();
                 if adjacent_chars >= 2 {
                     return false;
@@ -553,6 +617,7 @@ mod private_tests {
         model: &impl TransducerModel,
         node: &NodeIdx,
         assignment: &FixedBitSet,
+        presence: &[(NodeIdx, FixedBitSet)],
     ) -> f64 {
         let tree = &phylo.tree;
         let is_root = node == &tree.root;
@@ -574,19 +639,20 @@ mod private_tests {
 
         for (parent, child, blen) in edges {
             let machine = model.edge_machine(blen);
+            // `None` means the endpoint is the node being re-estimated.
+            let parent_bits = presence
+                .iter()
+                .find(|(idx, _)| idx == &parent)
+                .map(|(_, bits)| bits);
+            let child_bits = presence
+                .iter()
+                .find(|(idx, _)| idx == &child)
+                .map(|(_, bits)| bits);
             let mut columns = Vec::with_capacity(assignment.len());
             for site in 0..assignment.len() {
                 let has_char = assignment.contains(site);
-                let parent_has_char = if &parent == node {
-                    has_char
-                } else {
-                    crate::transducer::cost::has_char(phylo, &parent, site)
-                };
-                let child_has_char = if &child == node {
-                    has_char
-                } else {
-                    crate::transducer::cost::has_char(phylo, &child, site)
-                };
+                let parent_has_char = parent_bits.map_or(has_char, |bits| bits.contains(site));
+                let child_has_char = child_bits.map_or(has_char, |bits| bits.contains(site));
                 if let Some(pair_state) = PairState::from_presence(parent_has_char, child_has_char)
                 {
                     columns.push(pair_state);
@@ -603,6 +669,7 @@ mod private_tests {
         node: &NodeIdx,
     ) -> (f64, Mapping, usize) {
         let n_columns = phylo.msa.len();
+        let presence = neighbour_presence(phylo, node);
         let mut best_logl = f64::NEG_INFINITY;
         let mut best_mapping = vec![None; n_columns];
         let mut n_optimal = 0usize;
@@ -613,10 +680,10 @@ mod private_tests {
                     assignment.insert(site);
                 }
             }
-            if !is_dollo_feasible(phylo, node, &assignment) {
+            if !is_dollo_feasible(&assignment, &presence) {
                 continue;
             }
-            let logl = brute_force_objective(phylo, model, node, &assignment);
+            let logl = brute_force_objective(phylo, model, node, &assignment, &presence);
             if logl > best_logl + 1e-9 {
                 best_logl = logl;
                 best_mapping = mapping_from_assignment(&assignment);
@@ -750,8 +817,10 @@ mod private_tests {
         node: NodeIdx,
     ) -> CheckOutcome {
         let original_assignment = bitset_from_mapping(phylo.msa.ancestral_map(&node));
-        let input_feasible = is_dollo_feasible(&phylo, &node, &original_assignment);
-        let initial_logl = brute_force_objective(&phylo, &model, &node, &original_assignment);
+        let presence = neighbour_presence(&phylo, &node);
+        let input_feasible = is_dollo_feasible(&original_assignment, &presence);
+        let initial_logl =
+            brute_force_objective(&phylo, &model, &node, &original_assignment, &presence);
         let (brute_logl, brute_mapping, n_optimal) = brute_force(&phylo, &model, &node);
 
         let mut reestimated = phylo.clone();
@@ -760,16 +829,22 @@ mod private_tests {
         assert_relative_eq!(result.logl, brute_logl, epsilon = 1e-8);
         let assignment = bitset_from_mapping(&result.mapping);
         assert!(
-            is_dollo_feasible(&phylo, &node, &assignment),
+            is_dollo_feasible(&assignment, &presence),
             "DP assignment violates Dollo: {assignment:?}"
         );
-        let dp_objective = brute_force_objective(&phylo, &model, &node, &assignment);
+        let dp_objective = brute_force_objective(&phylo, &model, &node, &assignment, &presence);
         assert_relative_eq!(dp_objective, brute_logl, epsilon = 1e-8);
         // The MSA was updated to the DP mapping.
         assert_eq!(reestimated.msa.ancestral_map(&node), &result.mapping);
         // Sanity: the brute-force mapping is also optimal.
         assert_relative_eq!(
-            brute_force_objective(&phylo, &model, &node, &bitset_from_mapping(&brute_mapping)),
+            brute_force_objective(
+                &phylo,
+                &model,
+                &node,
+                &bitset_from_mapping(&brute_mapping),
+                &presence
+            ),
             brute_logl,
             epsilon = 1e-8
         );
@@ -1175,7 +1250,9 @@ mod private_tests {
                 }
                 let node = *node;
                 let original = bitset_from_mapping(phylo.msa.ancestral_map(&node));
-                let initial_logl = brute_force_objective(&phylo, &model, &node, &original);
+                let presence = neighbour_presence(&phylo, &node);
+                let initial_logl =
+                    brute_force_objective(&phylo, &model, &node, &original, &presence);
                 let mut reestimated = phylo.clone();
                 let result = reestimate_node(&mut reestimated, &model, &node).unwrap();
                 let assignment = bitset_from_mapping(&result.mapping);

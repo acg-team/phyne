@@ -18,7 +18,7 @@ use fixedbitset::FixedBitSet;
 use lazy_static::lazy_static;
 use nalgebra::DVector;
 
-use crate::alignment::AncestralAlignment;
+use crate::alignment::{AncestralAlignment, Mapping};
 use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::FreqVector;
@@ -66,6 +66,47 @@ impl TransducerModelInfo {
             valid: FixedBitSet::with_capacity(n_nodes),
         }
     }
+
+    /// Marks all cached edge scores as stale (the MSA changed).
+    pub(super) fn invalidate(&mut self) {
+        self.valid.clear();
+    }
+
+    /// Returns the `(node, machine)` pairs needed to re-estimate `node`, reusing
+    /// cached machines and building (and caching) the missing ones.
+    ///
+    /// A node keys the machine of the edge above it, because that edge uses the
+    /// node's branch length.
+    pub(super) fn machines_for<T: TransducerModel, AA: AncestralAlignment>(
+        &mut self,
+        phylo: &PhyloInfo<AA>,
+        model: &T,
+        node: &NodeIdx,
+    ) -> Vec<(NodeIdx, EdgeMachine)> {
+        let is_root = node == &phylo.tree.root;
+        let children = phylo.tree.children(node);
+        let mut keys = Vec::with_capacity(children.len() + usize::from(!is_root));
+        if !is_root {
+            keys.push(*node);
+        }
+        keys.extend(children.iter().copied());
+
+        keys.into_iter()
+            .map(|key| {
+                let key_id = usize::from(key);
+                if !self.machines_valid[key_id] {
+                    self.machines[key_id] = Some(model.edge_machine(phylo.tree.node(&key).blen));
+                    self.machines_valid.set(key_id, true);
+                }
+                (
+                    key,
+                    self.machines[key_id]
+                        .clone()
+                        .expect("machine was built above"),
+                )
+            })
+            .collect()
+    }
 }
 
 /// Computes the ln likelihood of an [ancestral alignment](`AncestralAlignment`)
@@ -73,9 +114,9 @@ impl TransducerModelInfo {
 /// conditional pair-transducer scores (no substitutions).
 #[derive(Debug)]
 pub struct TransducerIndelCost<T: TransducerModel, AA: AncestralAlignment> {
-    model: T,
-    phylo: PhyloInfo<AA>,
-    info: RefCell<TransducerModelInfo>,
+    pub(super) model: T,
+    pub(super) phylo: PhyloInfo<AA>,
+    pub(super) info: RefCell<TransducerModelInfo>,
 }
 
 impl<T: TransducerModel, AA: AncestralAlignment + Clone> Clone for TransducerIndelCost<T, AA> {
@@ -163,22 +204,19 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
     /// not the full tree log-likelihood. The MSA is updated in place and the
     /// per-edge cache is invalidated.
     pub fn reestimate_node(&mut self, node: &NodeIdx) -> crate::Result<ReestimateResult> {
-        let result =
-            crate::transducer::reestimate::reestimate_node(&mut self.phylo, &self.model, node)?;
-        self.info.borrow_mut().valid.clear();
-        Ok(result)
+        crate::transducer::reestimate::Reestimator::new(self).reestimate(node)
     }
 }
 
-/// Returns whether `node` has a character at `site` in the alignment.
-pub(crate) fn has_char<AA: AncestralAlignment>(
-    phylo: &PhyloInfo<AA>,
+/// Returns the mapping of `node` (its ancestral mapping for internal nodes, its
+/// leaf mapping otherwise).
+pub(crate) fn mapping<'a, AA: AncestralAlignment>(
+    phylo: &'a PhyloInfo<AA>,
     node: &NodeIdx,
-    site: usize,
-) -> bool {
+) -> &'a Mapping {
     match node {
-        Internal(_) => phylo.msa.ancestral_map(node)[site].is_some(),
-        Leaf(_) => phylo.msa.leaf_map(node)[site].is_some(),
+        Internal(_) => phylo.msa.ancestral_map(node),
+        Leaf(_) => phylo.msa.leaf_map(node),
     }
 }
 
@@ -189,16 +227,11 @@ fn pairwise_columns<AA: AncestralAlignment>(
     child: &NodeIdx,
     parent: &NodeIdx,
 ) -> Vec<PairState> {
-    let len = phylo.msa.len();
-    let mut columns = Vec::with_capacity(len);
-    for site in 0..len {
-        let state =
-            PairState::from_presence(has_char(phylo, parent, site), has_char(phylo, child, site));
-        if let Some(state) = state {
-            columns.push(state);
-        }
-    }
-    columns
+    mapping(phylo, parent)
+        .iter()
+        .zip(mapping(phylo, child))
+        .filter_map(|(parent, child)| PairState::from_presence(parent.is_some(), child.is_some()))
+        .collect()
 }
 
 impl<T: TransducerModel, AA: AncestralAlignment> ModelSearchCost for TransducerIndelCost<T, AA> {
