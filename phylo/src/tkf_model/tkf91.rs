@@ -95,7 +95,7 @@ impl Display for TKF91IndelModel {
 /// Validates the TKF indel parameters lambda and mu. If they are not valid, they are set to
 /// default values and a warning is logged.
 /// Returns valid (lambda, mu).
-pub(super) fn validate_lambda_mu(params: &mut [f64]) {
+pub(crate) fn validate_lambda_mu(params: &mut [f64]) {
     let lambda_id = usize::from(TKF91Parameters::Lambda);
     let mu_id = usize::from(TKF91Parameters::Mu);
     let lambda = params[lambda_id];

@@ -4,32 +4,9 @@
 use std::fmt::Display;
 
 use crate::likelihood::{ParamRange, PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE};
+use crate::tkf_model::tkf91::validate_lambda_mu;
+use crate::tkf_model::tkf92::validate_r;
 use crate::transducer::{EdgeMachine, NodePrior, PairMachine, TransducerModel};
-
-pub(crate) const DEFAULT_LAMBDA: f64 = 1.0;
-pub(crate) const DEFAULT_MU: f64 = 1.1;
-pub(crate) const DEFAULT_R: f64 = 0.5;
-
-/// Validates `lambda` and `mu`, replacing invalid values by defaults.
-pub(crate) fn validate_lambda_mu(params: &mut [f64]) {
-    let lambda = params[0];
-    let mu = params[1];
-    if lambda <= 0.0 && mu <= 0.0 {
-        params[0] = DEFAULT_LAMBDA;
-        params[1] = DEFAULT_MU;
-    } else if lambda <= 0.0 {
-        params[0] = 0.9 * mu;
-    } else if mu <= lambda {
-        params[1] = lambda / 0.9;
-    }
-}
-
-/// Validates `r`, replacing invalid values by the default.
-pub(crate) fn validate_r(params: &mut [f64]) {
-    if params[2] <= 0.0 || params[2] >= 1.0 {
-        params[2] = DEFAULT_R;
-    }
-}
 
 /// TKF92 model composed from three independent strategies.
 #[derive(Clone)]
