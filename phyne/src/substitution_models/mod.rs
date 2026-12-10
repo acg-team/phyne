@@ -85,7 +85,7 @@ fn jacobi_eigen(mut sym: DMatrix<f64>) -> Option<(DMatrix<f64>, FreqVector)> {
             return Some((u, sym.diagonal() * scale));
         }
     }
-    //returns none if it did not converege in 64 sweeps
+    //returns none if it did not converge in 64 sweeps
     None
 }
 
@@ -209,7 +209,7 @@ impl<Q: QMatrix> EvoModel for SubstModel<Q> {
             return (self.q().clone() * time).exp();
         };
 
-        // scale output with labmda time
+        // scale output by labmda * time
         let mut scaled_left = decomposition.left.clone();
         for (k, &lambda) in decomposition.eigenvalues.iter().enumerate() {
             scaled_left.column_mut(k).scale_mut((lambda * time).exp());

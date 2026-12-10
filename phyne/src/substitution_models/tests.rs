@@ -1502,19 +1502,8 @@ fn equal_freqs_protein() {
     equal_freqs_template::<BLOSUM>(&[]);
 }
 
-#[test]
-fn gtr_extreme_rates_reconstruct_the_generator_and_transition_matrix() {
-    let model = SubstModel::<GTR>::new(
-        &[0.25, 0.35, 0.3, 0.1],
-        &[
-            467.46771733483683,
-            0.07044148894930388,
-            1.053030992576237e-5,
-            0.47937347791908513,
-            0.2816632355494551,
-        ],
-    )
-    .unwrap();
+#[cfg(test)]
+fn compare_p_to_decomposition_template<Q: QMatrix>(model: SubstModel<Q>) {
     let d = model.decomposition.as_ref().unwrap();
 
     // Reconstruct Q = L * Λ * R from its eigendecomposition.
@@ -1527,8 +1516,99 @@ fn gtr_extreme_rates_reconstruct_the_generator_and_transition_matrix() {
     let residual = (weighted * &d.right - model.q()).amax();
     assert!(residual < 1e-14);
 
-    let time = 0.056647;
-    let direct = (model.q().clone() * time).exp();
-    let spectral = model.p(time);
-    assert!((spectral - direct).amax() < 1e-13);
+    let times = [0.01, 0.5, 1.0, 2.0, 5.0];
+
+    for t in times {
+        let direct = (model.q().clone() * t).exp();
+        let spectral = model.p(t);
+        assert!((spectral - direct).amax() < 1e-13);
+    }
+}
+
+#[test]
+fn extreme_rates_for_decomposition() {
+    let rates = [
+        467.46771733483683,
+        0.07044148894930388,
+        1.053030992576237e-5,
+        0.47937347791908513,
+        0.2816632355494551,
+    ];
+    let freqs = &[0.22, 0.26, 0.33, 0.19];
+
+    compare_p_to_decomposition_template(SubstModel::<GTR>::new(freqs, &rates).unwrap());
+    compare_p_to_decomposition_template(SubstModel::<JC69>::default());
+    compare_p_to_decomposition_template(SubstModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5]).unwrap());
+    compare_p_to_decomposition_template(SubstModel::<HKY>::new(freqs, &[0.5]).unwrap());
+    compare_p_to_decomposition_template(SubstModel::<TN93>::new(freqs, &[442.29, 2.81]).unwrap());
+    compare_p_to_decomposition_template(SubstModel::<WAG>::default());
+    compare_p_to_decomposition_template(SubstModel::<HIVB>::default());
+    compare_p_to_decomposition_template(SubstModel::<BLOSUM>::default());
+}
+
+#[cfg(test)]
+fn p_is_stochastic_template<Q: QMatrix>(model: SubstModel<Q>) {
+    // Make sure spectral decomposition occurs
+    assert!(
+        model.decomposition.is_some(),
+        "no decomposition for {model}"
+    );
+
+    for time in [1e-8, 0.05, 1.0, 1000.0, crate::MAX_BLEN] {
+        let p = model.p(time);
+        assert_eq!(p.shape(), model.q().shape());
+
+        // test if all entries in p are positive and finite
+        for (i, row) in p.row_iter().enumerate() {
+            for (j, &prob) in row.iter().enumerate() {
+                assert!(
+                    prob.is_finite() && prob >= 0.0,
+                    "{model}, t={time:e}: p[({i}, {j})] = {prob:e}"
+                );
+            }
+
+            // make sure probabilities of every row add to 1
+            let sum = row.sum();
+            assert!(
+                (sum - 1.0).abs() <= 1e-10,
+                "{model}, t={time:e}: row {i} sums to {sum:.17e} \
+                 (error {:.3e})",
+                (sum - 1.0).abs()
+            );
+        }
+    }
+}
+
+#[test]
+fn dna_p_is_stochastic() {
+    p_is_stochastic_template(SubstModel::<JC69>::default());
+    p_is_stochastic_template(SubstModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5]).unwrap());
+    p_is_stochastic_template(SubstModel::<HKY>::new(&[0.22, 0.26, 0.33, 0.19], &[0.5]).unwrap());
+    p_is_stochastic_template(
+        SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 0.19], &[442.29, 217.81]).unwrap(),
+    );
+}
+
+#[test]
+fn gtr_p_is_stochastic() {
+    let extreme_rates = [
+        467.46771733483683,
+        0.07044148894930388,
+        1.053030992576237e-5,
+        0.47937347791908513,
+        0.2816632355494551,
+    ];
+
+    for freqs in [EQUAL_DNA_FREQS, [0.25, 0.35, 0.3, 0.1]] {
+        for rates in [[1.0; 5], [5.0, 1.0, 1.0, 1.0, 1.0], extreme_rates] {
+            p_is_stochastic_template(SubstModel::<GTR>::new(&freqs, &rates).unwrap());
+        }
+    }
+}
+
+#[test]
+fn protein_p_is_stochastic() {
+    p_is_stochastic_template(SubstModel::<WAG>::default());
+    p_is_stochastic_template(SubstModel::<HIVB>::default());
+    p_is_stochastic_template(SubstModel::<BLOSUM>::default());
 }
