@@ -41,8 +41,8 @@ lazy_static! {
 /// Two validity sets keep the caches independent:
 /// - `machines_valid` depends only on the model parameters and branch lengths,
 ///   so re-estimating a sequence keeps the machine cache intact;
-/// - `valid` additionally depends on the MSA (the edge columns and the parent's
-///   mapping), so sequence changes invalidate it.
+/// - `ln_edge_valid` additionally depends on the MSA (the edge columns and the
+///   parent's mapping), so sequence changes invalidate it.
 #[derive(Clone, Debug)]
 pub struct TransducerModelInfo {
     /// The edge machine built for the branch above each node (cached because
@@ -53,7 +53,7 @@ pub struct TransducerModelInfo {
     /// Log conditional `P(child | parent)` of the edge above each node.
     ln_edge: Vec<f64>,
     /// Whether the cached edge score for a node is current (MSA + params + blen).
-    valid: FixedBitSet,
+    ln_edge_valid: FixedBitSet,
 }
 
 impl TransducerModelInfo {
@@ -63,13 +63,13 @@ impl TransducerModelInfo {
             machines: vec![None; n_nodes],
             machines_valid: FixedBitSet::with_capacity(n_nodes),
             ln_edge: vec![0.0; n_nodes],
-            valid: FixedBitSet::with_capacity(n_nodes),
+            ln_edge_valid: FixedBitSet::with_capacity(n_nodes),
         }
     }
 
     /// Marks all cached edge scores as stale (the MSA changed).
     pub(super) fn invalidate(&mut self) {
-        self.valid.clear();
+        self.ln_edge_valid.clear();
     }
 
     /// Returns the `(node, machine)` pairs needed to re-estimate `node`, reusing
@@ -148,11 +148,11 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
 
     fn set_node(&self, node: &NodeIdx) {
         let node_id = usize::from(node);
-        if self.info.borrow().valid[node_id] {
+        if self.info.borrow().ln_edge_valid[node_id] {
             return;
         }
         if node == &self.phylo.tree.root {
-            self.info.borrow_mut().valid.set(node_id, true);
+            self.info.borrow_mut().ln_edge_valid.set(node_id, true);
             return;
         }
         let parent = self
@@ -179,7 +179,7 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
                     .ln_prior(parent_mapping, self.model.params())
         };
         info.ln_edge[node_id] = ln_edge;
-        info.valid.set(node_id, true);
+        info.ln_edge_valid.set(node_id, true);
     }
 
     /// Computes the ln likelihood by summing the root prior and every edge
@@ -250,7 +250,7 @@ impl<T: TransducerModel, AA: AncestralAlignment> ModelSearchCost for TransducerI
     fn set_param(&mut self, param: usize, value: f64) {
         self.model.set_param(param, value);
         let mut info = self.info.borrow_mut();
-        info.valid.clear();
+        info.ln_edge_valid.clear();
         info.machines_valid.clear();
     }
 
@@ -293,7 +293,7 @@ impl<T: TransducerModel, AA: AncestralAlignment> TreeSearchCost for TransducerIn
 
         let mut info = self.info.borrow_mut();
         for idx in tree.dirty.ones() {
-            info.valid.set(idx, false);
+            info.ln_edge_valid.set(idx, false);
             info.machines_valid.set(idx, false);
         }
         drop(info);
@@ -387,12 +387,12 @@ mod private_tests {
         // The MSA changes, the branch lengths and parameters do not.
         let internal = cost.phylo().tree.by_id("I1").idx;
         cost.reestimate_node(&internal).unwrap();
-        assert_eq!(cost.info.borrow().valid.ones().count(), 0);
+        assert_eq!(cost.info.borrow().ln_edge_valid.ones().count(), 0);
         assert_eq!(cost.info.borrow().machines_valid.ones().count(), n_machines);
 
         // Parameters affect the machines themselves.
         cost.set_param(2, 0.3);
-        assert_eq!(cost.info.borrow().valid.ones().count(), 0);
+        assert_eq!(cost.info.borrow().ln_edge_valid.ones().count(), 0);
         assert_eq!(cost.info.borrow().machines_valid.ones().count(), 0);
     }
 }
