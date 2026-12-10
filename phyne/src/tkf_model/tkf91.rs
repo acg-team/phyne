@@ -4,7 +4,7 @@ use num_enum::{FromPrimitive, IntoPrimitive};
 use rand::{Rng, SeedableRng};
 
 use crate::alignment::AncestralAlignment;
-use crate::likelihood::ParamRange;
+use crate::optimisers::ParamRange;
 use crate::random::RandomGenerator;
 use crate::tkf_model::simulate_msa::{ExpectedRootLength, FragmentSampler};
 use crate::tkf_model::{

@@ -6,7 +6,7 @@ use hashbrown::HashSet;
 
 use crate::alignment::Alignment;
 use crate::alphabets::ParsimonySet;
-use crate::likelihood::TreeSearchCost;
+use crate::optimisers::TreeSearchCost;
 use crate::parsimony::{
     scoring::{GapCost, SimpleScoring},
     ParsimonyScoring,
@@ -233,7 +233,7 @@ impl DolloParsimonyInfo {
 mod private_tests {
     use crate::alignment::{Alignment, Sequences, MSA};
     use crate::alphabets::Alphabet;
-    use crate::likelihood::TreeSearchCost;
+    use crate::optimisers::TreeSearchCost;
     use crate::parsimony::{DolloParsimonyCost, GapCost, SimpleScoring};
     use crate::{record_wo_desc as record, tree};
 

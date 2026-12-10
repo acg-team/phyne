@@ -9,7 +9,7 @@ use nalgebra::DMatrix;
 use crate::alignment::Alignment;
 use crate::alphabets::Alphabet;
 use crate::evolutionary_models::{EvoModel, FreqVector, ProbabilityMatrix, RateMatrix};
-use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
+use crate::optimisers::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::parsimony::{CostMatrix, DiagonalZeros, ParsimonyModel, Rounding};
 use crate::phylo_info::PhyloInfo;
 use crate::tree::{

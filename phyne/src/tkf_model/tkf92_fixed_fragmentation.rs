@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::fmt::Display;
 
 use crate::alignment::{blocks_of_ancestral_alignment, AncestralAlignment};
-use crate::likelihood::{ParamRange, PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE};
+use crate::optimisers::{ParamRange, PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE};
 use crate::phylo_info::PhyloInfo;
 use crate::tkf_model::{
     valid_lambda_mu, valid_number_tkf_params, valid_r, TKF92Parameters, TKFIndelCost,

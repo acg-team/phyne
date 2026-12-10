@@ -755,7 +755,7 @@ impl AncestralAlignment for MASA {
 
     /// This is needed because with the [TKF models](`crate::tkf_model::TKFModel`),
     /// we need to [re-estimate](`crate::tkf_model::reestimate::EdgeSeqsReestimator::reestimate`)
-    /// the ancestral maps after a [tree move](crate::likelihood::TreeSearchCost::update_tree) was applied.
+    /// the ancestral maps after a [tree move](crate::optimisers::TreeSearchCost::update_tree) was applied.
     /// Iterating through the aligned sequence (i.e., the old and new mappings), if the
     /// presence of a character is maintained the actual character from the old sequence is
     /// taken. If a character is newly introduced (i.e., was a gap before), an ambiguous
@@ -1008,7 +1008,7 @@ impl AncestralAlignment for MASA {
 impl MASA {
     /// This is needed because with the [TKF models](`crate::tkf_model::TKFModel`),
     /// we need to [re-estimate](`crate::tkf_model::reestimate::EdgeSeqsReestimator::reestimate`)
-    /// the ancestral maps after a [tree move](crate::likelihood::TreeSearchCost::update_tree) was applied.
+    /// the ancestral maps after a [tree move](crate::optimisers::TreeSearchCost::update_tree) was applied.
     /// Iterating through the aligned sequence (i.e., the old and new mappings), if the
     /// presence of a character is maintained the actual character from the old sequence is
     /// taken. If a character is newly introduced (i.e., was a gap before), an ambiguous

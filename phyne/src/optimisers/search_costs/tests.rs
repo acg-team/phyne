@@ -6,7 +6,7 @@ use assert_matches::assert_matches;
 use crate::alignment::{Alignment, Sequences, MSA};
 use crate::alphabets::Alphabet;
 use crate::io::read_sequences;
-use crate::likelihood::{ModelSearchCost, TreeSearchCost};
+use crate::optimisers::{ModelSearchCost, TreeSearchCost};
 use crate::pip_model::{PIPCost, PIPCostBuilder as PIPCB, PIPModel};
 use crate::substitution_models::{
     dna_models::*, protein_models::*, QMatrix, SubstModel, SubstitutionCost,

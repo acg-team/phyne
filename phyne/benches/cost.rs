@@ -2,7 +2,7 @@ use criterion::{criterion_group, criterion_main, Criterion};
 
 use phyne::alignment::MSA;
 use phyne::evolutionary_models::FrequencyOptimisation;
-use phyne::likelihood::ModelSearchCost;
+use phyne::optimisers::ModelSearchCost;
 use phyne::pip_model::PIPCost;
 use phyne::substitution_models::{QMatrix, HKY, WAG};
 

@@ -1,8 +1,9 @@
 use std::num::NonZeroUsize;
 
-use crate::likelihood::{ModelSearchCost, TreeSearchCost};
 use crate::DEFAULT_EPSILON;
 
+pub mod search_costs;
+pub use search_costs::*;
 pub mod blen_optimiser;
 pub use blen_optimiser::*;
 pub mod model_optimiser;

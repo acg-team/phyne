@@ -5,8 +5,7 @@ use criterion::{criterion_group, criterion_main, Criterion};
 
 use phyne::alignment::MSA;
 use phyne::evolutionary_models::FrequencyOptimisation;
-use phyne::likelihood::TreeSearchCost;
-use phyne::optimisers::{Compatible, SprOptimiser, StopCondition, TopologyOptimiser};
+use phyne::optimisers::{Compatible, TreeSearchCost, SprOptimiser, StopCondition, TopologyOptimiser};
 use phyne::pip_model::PIPCost;
 use phyne::random::FakeGenerator;
 use phyne::substitution_models::{QMatrix, HKY, WAG};

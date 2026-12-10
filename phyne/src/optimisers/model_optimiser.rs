@@ -6,8 +6,9 @@ use argmin::solver::brent::BrentOpt;
 use log::{debug, info, warn};
 
 use crate::evolutionary_models::FrequencyOptimisation;
-use crate::likelihood::ModelSearchCost;
-use crate::optimisers::{ModelOptimisationResult, SingleValOptResult, StopCondition};
+use crate::optimisers::{
+    ModelOptimisationResult, ModelSearchCost, SingleValOptResult, StopCondition,
+};
 use crate::Result;
 
 pub struct ModelOptimiser<C: ModelSearchCost + Display + Clone> {
@@ -180,7 +181,7 @@ mod tests {
 
     use assert_matches::assert_matches;
 
-    use crate::likelihood::ModelSearchCost;
+    use crate::optimisers::ModelSearchCost;
     use crate::phylo_info::PhyloInfoBuilder as PIB;
     use crate::pip_model::{PIPCostBuilder as PIPCB, PIPModel};
     use crate::substitution_models::{

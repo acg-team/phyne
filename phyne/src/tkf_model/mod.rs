@@ -2,7 +2,7 @@ use std::fmt::Display;
 
 use crate::alignment::AncestralAlignment;
 use crate::evolutionary_models::FreqVector;
-use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
+use crate::optimisers::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::{QMatrix, SubstModel, SubstitutionCost, SubstitutionCostBuilder};
 use crate::tree::Tree;
@@ -181,7 +181,7 @@ impl<Q: QMatrix, T: TKFModel, AA: AncestralAlignment> TKFCost<Q, T, AA> {
 /// # Example
 /// ```rust
 /// use phyne::alignment::{Alignment, AncestralAlignment, Sequences, MASA};
-/// use crate::phyne::likelihood::ModelSearchCost;
+/// use phyne::optimisers::ModelSearchCost;
 /// use phyne::substitution_models::{dna_models::GTR, SubstModel};
 /// use phyne::tkf_model::{TKF92IndelModel, TKFCostBuilder};
 /// use phyne::{record_wo_desc as record, tree};

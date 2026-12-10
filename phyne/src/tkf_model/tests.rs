@@ -5,10 +5,9 @@ use nalgebra::DVector;
 use crate::alignment::{Alignment, AncestralAlignment, Mapping, Sequences, MASA};
 use crate::alphabets::Alphabet;
 use crate::evolutionary_models::EvoModel;
-use crate::likelihood::{
-    ModelSearchCost, PARAM_RANGE_POSITIVE, PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE,
+use crate::optimisers::{
+    rooted_nni, ModelSearchCost, PARAM_RANGE_POSITIVE, PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE,
 };
-use crate::optimisers::rooted_nni;
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::{
     QMatrix, QMatrixMaker, SubstModel, SubstitutionCostBuilder as SCB,
