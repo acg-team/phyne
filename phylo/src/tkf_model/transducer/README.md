@@ -43,12 +43,13 @@ A branch is a conditionally-normalised pair HMM over a small state set:
 
 Two TKF92 constructions live here:
 
-- `TKF92Transducer` (`tkf92.rs`): direct per-site machine. Fragment factor `r`
+- `MyTKFTransducer` = `TKF92Transducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>`
+  (`tkf92.rs`): direct per-site machine. Fragment factor `r`
   only on Insert; immortal-link factor `ln i1` per edge added to all starts;
   `eta` correction on `D→I`. Tuned so the per-edge product reproduces the
   integrated/whole-tree model (with a fragment-aware root prior and **no**
   per-edge normaliser).
-- `TKF92TransducerAlifritz` (`tkf92_alifritz.rs`): built the way BAli-Phy builds
+- `TKF92Transducer<AlifritzMachine, _, _>` (`tkf92_alifritz.rs`): built the way BAli-Phy builds
   its TKF transducer — a 7-state conditional transducer with silent states,
   `fragmentize(r)` then `remove_silent`. This machine re-charges the parent's
   fragment factors, so it needs the per-edge normaliser (§4).
@@ -92,8 +93,9 @@ proper `P(child|parent)`.
   root fragmentation; empty root `1−q`.
 - **SeqLen**: the marginal `logprob_of_seqlen(L)` (all fragmentations summed).
 
-Both are selected via `TKF92Prior` on `TKF92TransducerAlifritz` (default
-FragmentAware). Both are log-linear in `L` and `F` (#fragments):
+Both are selected by the prior types passed to `TKF92Transducer::compose`:
+`FragmentAwarePrior` / `FragmentLengthPrior` (fragment-aware) or `SeqLenPrior`
+(marginal). They are log-linear in `L` and `F` (#fragments):
 
 ```
 potential(L, F) = α·L + β·F + γ          (+ an empty-sequence special case)
@@ -281,7 +283,8 @@ likelihood and the re-estimation DP.
 Concrete models become thin compositions, e.g.:
 
 - `TKF92Transducer  = Composed<Tkf92DirectEdge,   NoNorm,           FragmentAwarePrior, Tkf92Params>`
-- `TKF92TransducerAlifritz = Composed<Tkf92AlifritzEdge, FragmentAware|SeqLenNorm, FragmentAware|SeqLenPrior, Tkf92Params>`
+- `TKF92Transducer<AlifritzMachine, FragmentAwarePrior|SeqLenPrior, FragmentLengthPrior|SeqLenPrior>`
+- `MyTKFTransducer = TKF92Transducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>`
 
 `Machine` with arbitrary state counts already covers CID (extra boundary
 states), H20 and long-indel (extra states for non-geometric length
@@ -290,13 +293,15 @@ added. Mealy machines (emissions on transitions) can be converted to Moore.
 
 ## 8. Deduplication
 
-- `tkf/coeff.rs`: TKF92 coefficient helpers (`ln_beta`, `ln_h1`, `ln_n0`,
-  `ln_i1`, `eta`, `u`, `ln1mexp`) shared by both edge constructions.
-- `tkf/machine.rs`: shared constructors for the TKF92 edge machine variants and
-  the TKF92 root-prior machine.
-- `tkf/prior.rs` / `tkf/norm.rs`: `FragmentAwarePrior`, `SeqLenPrior`,
-  `FragmentAwareNorm`, `SeqLenNorm`, `NoNorm`, all returning `(α, β, γ, empty)`
-  or a `Machine`, reused by all models.
+- `tkf_model/tkf_indel.rs`: TKF92 coefficient helpers (`ln_beta`, `ln_h1`,
+  `ln_n0`, `ln_i1`, `eta`, `u`, `ln1mexp`), shared by the integrated likelihood
+  and by the transducer edge machines (visible as `pub(super)` inside
+  `tkf_model`).
+- `transducer/tkf92.rs` / `transducer/tkf92_alifritz.rs`: the two TKF92 edge
+  machines, each an [`EdgeMachine`](crate::transducer::EdgeMachine).
+- `transducer/priors.rs`: `FragmentAwarePrior`, `FragmentLengthPrior`,
+  `SeqLenPrior`, `ZeroPrior`, all returning `(base, start, step)` and reused by
+  every composition (root prior and edge normaliser are the same trait).
 
 ## 9. Open questions / decisions
 

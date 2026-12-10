@@ -293,7 +293,7 @@ mod private_tests {
     use crate::alignment::{AncestralAlignment, Sequences, MASA};
     use crate::likelihood::ModelSearchCost;
     use crate::phylo_info::PhyloInfo;
-    use crate::transducer::tkf::TKF92Transducer;
+    use crate::tkf_model::transducer::MyTKFTransducer;
     use crate::{record_wo_desc as record, tree};
 
     fn test_phylo() -> PhyloInfo<MASA> {
@@ -307,8 +307,8 @@ mod private_tests {
         PhyloInfo { msa, tree }
     }
 
-    fn test_cost() -> TransducerIndelCost<TKF92Transducer, MASA> {
-        TransducerIndelCostBuilder::new(TKF92Transducer::new(&[1.0, 1.1, 0.5]), test_phylo())
+    fn test_cost() -> TransducerIndelCost<MyTKFTransducer, MASA> {
+        TransducerIndelCostBuilder::new(MyTKFTransducer::new(&[1.0, 1.1, 0.5]), test_phylo())
             .build()
     }
 

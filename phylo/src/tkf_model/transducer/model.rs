@@ -10,14 +10,14 @@ use crate::transducer::{EdgeMachine, NodePrior, PairMachine, TransducerModel};
 
 /// TKF92 model composed from three independent strategies.
 #[derive(Clone)]
-pub struct TKF92Model<M: EdgeMachine, R: NodePrior, P: NodePrior> {
+pub struct TKF92Transducer<M: EdgeMachine, R: NodePrior, P: NodePrior> {
     machine: M,
     root_prior: R,
     parent_prior: P,
     params: Vec<f64>,
 }
 
-impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TKF92Model<M, R, P> {
+impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TKF92Transducer<M, R, P> {
     /// Composes the three strategies and validates the parameters.
     pub fn compose(machine: M, root_prior: R, parent_prior: P, params: &[f64]) -> Self {
         let mut params = params.to_vec();
@@ -63,7 +63,7 @@ impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TKF92Model<M, R, P> {
     }
 }
 
-impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TransducerModel for TKF92Model<M, R, P> {
+impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TransducerModel for TKF92Transducer<M, R, P> {
     fn machine(&self, time: f64) -> PairMachine {
         self.machine.machine(time, &self.params)
     }
@@ -128,7 +128,7 @@ impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TransducerModel for TKF92Model<
     }
 }
 
-impl<M: EdgeMachine, R: NodePrior, P: NodePrior> Display for TKF92Model<M, R, P> {
+impl<M: EdgeMachine, R: NodePrior, P: NodePrior> Display for TKF92Transducer<M, R, P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,

@@ -12,8 +12,9 @@
 //! [pair transducer](PairMachine) built by a [`TransducerModel`] for the branch
 //! length `t` and evaluated column by column with [`ln_path_score`].
 //!
-//! Models live in submodules (e.g. [`tkf`]) and implement [`TransducerModel`],
-//! which keeps the scoring code independent of any particular indel model
+//! Models implement [`TransducerModel`] and live in submodules, e.g. the TKF
+//! transducers in [`crate::tkf_model::transducer`] (re-exported here as [`tkf`]).
+//! That keeps the scoring code independent of any particular indel model
 //! (TKF91/TKF92, cumulative indel model, finite-state continuous-time machines,
 //! ...).
 
@@ -29,8 +30,11 @@ mod machine;
 pub use machine::{PairMachine, PairState};
 
 mod reestimate;
-pub mod tkf;
 pub use reestimate::ReestimateResult;
+
+/// Compatibility re-export of the TKF transducers, which now live next to the
+/// rest of the TKF models in [`crate::tkf_model::transducer`].
+pub use crate::tkf_model::transducer as tkf;
 
 /// How a model's root prior and edge normalizer decompose over a sequence.
 ///

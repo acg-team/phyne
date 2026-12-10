@@ -131,7 +131,7 @@ impl Display for TKF92IndelModel {
 /// Validates the TKF92 parameter `r`. If it is not valid, it is set to
 /// its default value and a warning is logged.
 /// Returns valid `r`.
-pub(crate) fn validate_r(params: &mut [f64]) {
+pub(super) fn validate_r(params: &mut [f64]) {
     let r_id = usize::from(TKF92Parameters::R);
     let r = params[r_id];
     if r == 0.0 {

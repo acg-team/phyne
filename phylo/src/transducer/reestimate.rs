@@ -410,12 +410,31 @@ mod private_tests {
 
     use super::*;
     use crate::alignment::{Alignment, Sequences, MASA};
-    use crate::transducer::tkf::{
-        AlifritzMachine, FragmentAwarePrior, SeqLenPrior, TKF92Model, TKF92Prior, TKF92Transducer,
-        TKF92TransducerAlifritz,
+    use crate::tkf_model::transducer::{
+        AlifritzMachine, FragmentAwarePrior, FragmentLengthPrior, MyTKFTransducer, SeqLenPrior,
+        TKF92Transducer,
     };
     use crate::transducer::{ln_path_score, Accum};
     use crate::{record_wo_desc as record, tree};
+
+    /// Alifritz machine with the fragment-aware priors.
+    fn alifritz(
+        params: &[f64],
+    ) -> TKF92Transducer<AlifritzMachine, FragmentAwarePrior, FragmentLengthPrior> {
+        TKF92Transducer::compose(
+            AlifritzMachine,
+            FragmentAwarePrior,
+            FragmentLengthPrior,
+            params,
+        )
+    }
+
+    /// Alifritz machine with the marginal sequence-length priors.
+    fn alifritz_seq_len(
+        params: &[f64],
+    ) -> TKF92Transducer<AlifritzMachine, SeqLenPrior, SeqLenPrior> {
+        TKF92Transducer::compose(AlifritzMachine, SeqLenPrior, SeqLenPrior, params)
+    }
 
     fn cherry_phylo() -> PhyloInfo<MASA> {
         let tree = tree!("((A:1.0,B:1.0)I:1.0,C:1.0)R;");
@@ -773,18 +792,18 @@ mod private_tests {
 
     #[test]
     fn reestimate_internal_node_matches_brute_force_tkf92() {
-        check(TKF92Transducer::new(&[1.0, 1.1, 0.5]), cherry_phylo(), "I");
+        check(MyTKFTransducer::new(&[1.0, 1.1, 0.5]), cherry_phylo(), "I");
     }
 
     #[test]
     fn reestimate_root_matches_brute_force_tkf92() {
-        check(TKF92Transducer::new(&[1.0, 1.1, 0.5]), cherry_phylo(), "R");
+        check(MyTKFTransducer::new(&[1.0, 1.1, 0.5]), cherry_phylo(), "R");
     }
 
     #[test]
     fn reestimate_deep_internal_node_matches_brute_force_tkf92() {
         check(
-            TKF92Transducer::new(&[1.0, 1.1, 0.5]),
+            MyTKFTransducer::new(&[1.0, 1.1, 0.5]),
             caterpillar_phylo(),
             "I1",
         );
@@ -793,7 +812,7 @@ mod private_tests {
     #[test]
     fn reestimate_deep_root_child_matches_brute_force_tkf92() {
         check(
-            TKF92Transducer::new(&[1.0, 1.1, 0.5]),
+            MyTKFTransducer::new(&[1.0, 1.1, 0.5]),
             caterpillar_phylo(),
             "I2",
         );
@@ -801,20 +820,12 @@ mod private_tests {
 
     #[test]
     fn reestimate_internal_node_matches_brute_force_alifritz_fragment_aware() {
-        check(
-            TKF92TransducerAlifritz::new(&[1.0, 1.1, 0.5]),
-            cherry_phylo(),
-            "I",
-        );
+        check(alifritz(&[1.0, 1.1, 0.5]), cherry_phylo(), "I");
     }
 
     #[test]
     fn reestimate_internal_node_matches_brute_force_alifritz_seq_len() {
-        check(
-            TKF92TransducerAlifritz::new_with_prior(&[1.0, 1.1, 0.5], TKF92Prior::SeqLen),
-            cherry_phylo(),
-            "I",
-        );
+        check(alifritz_seq_len(&[1.0, 1.1, 0.5]), cherry_phylo(), "I");
     }
 
     /// Root prior and parent prior from different families: exercises the
@@ -822,7 +833,7 @@ mod private_tests {
     #[test]
     fn reestimate_internal_node_matches_brute_force_mixed_priors() {
         check(
-            TKF92Model::compose(
+            TKF92Transducer::compose(
                 AlifritzMachine,
                 FragmentAwarePrior,
                 SeqLenPrior,
@@ -835,18 +846,14 @@ mod private_tests {
 
     #[test]
     fn reestimate_root_matches_brute_force_alifritz() {
-        check(
-            TKF92TransducerAlifritz::new(&[1.0, 1.1, 0.5]),
-            cherry_phylo(),
-            "R",
-        );
+        check(alifritz(&[1.0, 1.1, 0.5]), cherry_phylo(), "R");
     }
 
     #[test]
     fn reestimating_a_node_does_not_decrease_the_total_logl_and_is_idempotent() {
         use crate::transducer::TransducerIndelCostBuilder;
 
-        let model = TKF92Transducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let mut cost = TransducerIndelCostBuilder::new(model, cherry_phylo()).build();
         let before = cost.logl();
         let node = cost.phylo().tree.by_id("I").idx;
@@ -897,20 +904,9 @@ mod private_tests {
                 }
                 let node = *node;
                 let outcomes = [
-                    check_node(TKF92Transducer::new(&[1.0, 1.1, 0.5]), phylo.clone(), node),
-                    check_node(
-                        TKF92TransducerAlifritz::new(&[1.0, 1.1, 0.5]),
-                        phylo.clone(),
-                        node,
-                    ),
-                    check_node(
-                        TKF92TransducerAlifritz::new_with_prior(
-                            &[1.0, 1.1, 0.5],
-                            TKF92Prior::SeqLen,
-                        ),
-                        phylo.clone(),
-                        node,
-                    ),
+                    check_node(MyTKFTransducer::new(&[1.0, 1.1, 0.5]), phylo.clone(), node),
+                    check_node(alifritz(&[1.0, 1.1, 0.5]), phylo.clone(), node),
+                    check_node(alifritz_seq_len(&[1.0, 1.1, 0.5]), phylo.clone(), node),
                 ];
                 for outcome in outcomes {
                     n_assignment_changed += usize::from(outcome.assignment_changed);
@@ -991,20 +987,9 @@ mod private_tests {
                 }
                 let node = *node;
                 let outcomes = [
-                    check_node(TKF92Transducer::new(&[1.0, 1.1, 0.5]), phylo.clone(), node),
-                    check_node(
-                        TKF92TransducerAlifritz::new(&[1.0, 1.1, 0.5]),
-                        phylo.clone(),
-                        node,
-                    ),
-                    check_node(
-                        TKF92TransducerAlifritz::new_with_prior(
-                            &[1.0, 1.1, 0.5],
-                            TKF92Prior::SeqLen,
-                        ),
-                        phylo.clone(),
-                        node,
-                    ),
+                    check_node(MyTKFTransducer::new(&[1.0, 1.1, 0.5]), phylo.clone(), node),
+                    check_node(alifritz(&[1.0, 1.1, 0.5]), phylo.clone(), node),
+                    check_node(alifritz_seq_len(&[1.0, 1.1, 0.5]), phylo.clone(), node),
                 ];
                 for outcome in outcomes {
                     n_assignment_changed += usize::from(outcome.assignment_changed);
@@ -1065,7 +1050,7 @@ mod private_tests {
         let mut phylo = PhyloInfoBuilder::with_attrs(fa, tree_file)
             .build_with_ancestors()
             .unwrap();
-        let model = TKF92Transducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let precalculated_file = dir.join("precalculated_brute_force_maxes.csv");
 
         if cfg!(feature = "recompute-brute-force-asr") {
@@ -1185,18 +1170,15 @@ mod private_tests {
         let per_model = [
             (
                 "TKF92",
-                count_changes(TKF92Transducer::new(&[1.0, 1.1, 0.5]), &datasets),
+                count_changes(MyTKFTransducer::new(&[1.0, 1.1, 0.5]), &datasets),
             ),
             (
                 "Alifritz FragmentAware",
-                count_changes(TKF92TransducerAlifritz::new(&[1.0, 1.1, 0.5]), &datasets),
+                count_changes(alifritz(&[1.0, 1.1, 0.5]), &datasets),
             ),
             (
                 "Alifritz SeqLen",
-                count_changes(
-                    TKF92TransducerAlifritz::new_with_prior(&[1.0, 1.1, 0.5], TKF92Prior::SeqLen),
-                    &datasets,
-                ),
+                count_changes(alifritz_seq_len(&[1.0, 1.1, 0.5]), &datasets),
             ),
         ];
         for (label, counts) in per_model {
@@ -1264,17 +1246,9 @@ mod private_tests {
                     continue;
                 }
                 let node = *node;
-                check_node(TKF92Transducer::new(&[1.0, 1.1, 0.5]), phylo.clone(), node);
-                check_node(
-                    TKF92TransducerAlifritz::new(&[1.0, 1.1, 0.5]),
-                    phylo.clone(),
-                    node,
-                );
-                check_node(
-                    TKF92TransducerAlifritz::new_with_prior(&[1.0, 1.1, 0.5], TKF92Prior::SeqLen),
-                    phylo.clone(),
-                    node,
-                );
+                check_node(MyTKFTransducer::new(&[1.0, 1.1, 0.5]), phylo.clone(), node);
+                check_node(alifritz(&[1.0, 1.1, 0.5]), phylo.clone(), node);
+                check_node(alifritz_seq_len(&[1.0, 1.1, 0.5]), phylo.clone(), node);
                 n_nodes += 1;
             }
             n_datasets += 1;

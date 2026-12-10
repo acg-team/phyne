@@ -16,12 +16,8 @@
 use std::fmt::Display;
 
 use super::{FragmentAwarePrior, TKF92Transducer, ZeroPrior};
+use crate::tkf_model::tkf_indel::{eta, ln_beta, ln_h1, ln_i1, ln_n0};
 use crate::transducer::{EdgeMachine, PairMachine, PairState};
-
-/// For the function [`u`]: only for shorter times than this we use the Taylor approximation.
-static SHORT_TIME_U: f64 = 1e-5;
-/// The critical threshold used for condition 4 of [`u`].
-static X86_CRITICAL_THRESHOLD_U: f64 = 1e-11;
 
 /// Edge machine of the plain TKF92 transducer: the geometric fragment factor
 /// `r` is carried only by insertions. Inherited fragments already got their
@@ -96,76 +92,12 @@ impl Display for InsertOnlyMachine {
 /// prior, and no edge parent prior.
 pub type MyTKFTransducer = TKF92Transducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>;
 
-impl TKF92Transducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior> {
-    /// Creates the plain TKF92 transducer from `[lambda, mu, r]`. Invalid
-    /// parameters are replaced by defaults.
+impl MyTKFTransducer {
+    /// Creates the plain TKF92 transducer from `[lambda, mu, r]`, replacing
+    /// invalid parameters by defaults.
     pub fn new(params: &[f64]) -> Self {
-        TKF92Transducer::compose(InsertOnlyMachine, FragmentAwarePrior, ZeroPrior, params)
+        Self::compose(InsertOnlyMachine, FragmentAwarePrior, ZeroPrior, params)
     }
-}
-
-/// Returns `ln(1 - exp(x))` in a numerically stable way for `x <= 0`.
-fn ln1mexp(x: f64) -> f64 {
-    assert!(x <= 0.0, "ln1mexp is only defined for x <= 0 but x is {x}");
-    if x < -std::f64::consts::LN_2 {
-        (-x.exp()).ln_1p()
-    } else {
-        (-x.exp_m1()).ln()
-    }
-}
-
-/// Returns `ln(beta(t))` for a branch of length `t`.
-fn ln_beta(lambda: f64, mu: f64, time: f64) -> f64 {
-    let expo = (lambda - mu) * time;
-    let term1 = ln1mexp(expo);
-    let ln_ratio = expo + lambda.ln() - mu.ln();
-    let term2 = mu.ln() + ln1mexp(ln_ratio);
-    term1 - term2
-}
-
-/// Returns `ln(p''_1)`, the immortal-link insertion factor.
-fn ln_i1(lambda: f64, ln_beta: f64) -> f64 {
-    ln1mexp(ln_beta + lambda.ln())
-}
-
-/// Returns `ln(p_1)`, the homologous character survival factor.
-fn ln_h1(lambda: f64, mu: f64, ln_beta: f64, time: f64) -> f64 {
-    -mu * time + ln_i1(lambda, ln_beta)
-}
-
-/// Returns `ln(p'_0)`, the deletion factor.
-fn ln_n0(mu: f64, ln_beta: f64) -> f64 {
-    let x = mu.ln() + ln_beta;
-    if x > 0.0 {
-        0.0
-    } else {
-        x
-    }
-}
-
-/// Returns the `eta` correction used when an insertion follows a deletion.
-fn eta(lambda: f64, mu: f64, ln_beta: f64, time: f64) -> f64 {
-    if time == 0.0 {
-        return -std::f64::consts::LN_2;
-    }
-    u(lambda, mu, time) + ln_i1(lambda, ln_beta) - ln_n0(mu, ln_beta) - lambda.ln() - ln_beta
-}
-
-/// Returns `ln(1 - e^{-mu*t} - mu*beta)`.
-fn u(lambda: f64, mu: f64, time: f64) -> f64 {
-    let critical = (-lambda * time).exp() == 1.0
-        || (-mu * time).exp() == 1.0
-        || ((lambda - mu) * time).exp() == 1.0
-        || ((mu - lambda) - mu * (-lambda * time).exp() + lambda * (-mu * time).exp()).abs()
-            <= X86_CRITICAL_THRESHOLD_U;
-    if critical && time < SHORT_TIME_U {
-        return lambda.ln() + mu.ln() + 2.0 * time.ln() - 2.0f64.ln()
-            + (-(lambda + 4.0 * mu) * time / 3.0).ln_1p();
-    }
-    let term1 = (lambda - mu) * time;
-    let term2 = ((mu - lambda) - mu * (-lambda * time).exp() + lambda * (-mu * time).exp()).ln();
-    let term3 = -(mu - lambda * ((lambda - mu) * time).exp()).ln();
-    term1 + term2 + term3
 }
 
 #[cfg(test)]
