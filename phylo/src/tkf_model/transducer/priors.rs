@@ -1,14 +1,14 @@
 //! Sequence priors used as root priors or as edge parent priors (normalisers).
 //!
 //! Each prior is a [`NodePrior`]: a linear potential over a node's sequence,
-//! described by `base`, `start`, `step` and a [`PotentialMode`]. The same prior
-//! can be evaluated for a complete observed sequence ([`NodePrior::ln_prior`])
-//! and incrementally by the re-estimation DP.
+//! described by `base`, `start`, `step` and the way its context advances. The
+//! same prior can be evaluated for a complete observed sequence
+//! ([`NodePrior::ln_prior`]) and incrementally by the re-estimation DP.
 
 use std::fmt::Display;
 
+use crate::transducer::NodePrior;
 pub use crate::transducer::ZeroPrior;
-use crate::transducer::{NodePrior, PotentialMode};
 
 fn q(params: &[f64]) -> f64 {
     params[0] / params[1]
@@ -58,8 +58,8 @@ impl NodePrior for FragmentAwarePrior {
         r(params).ln()
     }
 
-    fn mode(&self) -> PotentialMode {
-        PotentialMode::PerFragment
+    fn next_context(&self, _prev_context: usize, has_char: bool) -> usize {
+        usize::from(has_char)
     }
 }
 
@@ -97,8 +97,8 @@ impl NodePrior for FragmentLengthPrior {
         r(params).ln()
     }
 
-    fn mode(&self) -> PotentialMode {
-        PotentialMode::PerFragment
+    fn next_context(&self, _prev_context: usize, has_char: bool) -> usize {
+        usize::from(has_char)
     }
 }
 
@@ -129,14 +129,6 @@ impl NodePrior for SeqLenPrior {
 
     fn step(&self, params: &[f64]) -> f64 {
         ((1.0 - r(params)) * q(params) + r(params)).ln()
-    }
-
-    fn mode(&self) -> PotentialMode {
-        PotentialMode::PerLength
-    }
-
-    fn context_bits(&self) -> usize {
-        1
     }
 
     fn next_context(&self, prev_context: usize, has_char: bool) -> usize {

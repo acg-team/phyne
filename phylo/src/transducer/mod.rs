@@ -36,21 +36,6 @@ pub use reestimate::ReestimateResult;
 /// rest of the TKF models in [`crate::tkf_model::transducer`].
 pub use crate::tkf_model::transducer as tkf;
 
-/// How a model's root prior and edge normalizer decompose over a sequence.
-///
-/// Both are linear potentials: an empty sequence contributes `base`, the first
-/// character contributes `start`, and every further character contributes
-/// `step`. The two modes differ only in what counts as a "first character".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PotentialMode {
-    /// `start` is paid at the beginning of every run of characters (fragment),
-    /// `step` for every additional character in that run.
-    PerFragment,
-    /// `start` is paid once, for the very first character of the sequence,
-    /// `step` for every additional character regardless of gaps.
-    PerLength,
-}
-
 /// Strategy that builds the pair transducer for one edge of a given length.
 pub trait EdgeMachine: Clone + Display {
     /// Builds the conditional [`PairMachine`] for a branch of length `time`.
@@ -76,9 +61,6 @@ pub trait NodePrior: Clone + Display {
     /// Contribution of every further character of a unit.
     fn step(&self, params: &[f64]) -> f64;
 
-    /// How `start`/`step` are applied over a sequence.
-    fn mode(&self) -> PotentialMode;
-
     /// `(base, start, step)` in one value.
     fn coefficients(&self, params: &[f64]) -> PriorCoefficients {
         PriorCoefficients {
@@ -89,21 +71,17 @@ pub trait NodePrior: Clone + Display {
     }
 
     /// Number of persistent context bits this prior needs across columns.
-    ///
-    /// Both supported modes use one bit: the previous column's presence
-    /// (`PerFragment`) or whether any character has been placed yet
-    /// (`PerLength`). Stateless priors override this to `0`.
+    /// Stateless priors override this to `0`.
     fn context_bits(&self) -> usize {
         1
     }
 
     /// Advances the persistent context by one column and returns the new value.
-    fn next_context(&self, prev_context: usize, has_char: bool) -> usize {
-        match self.mode() {
-            PotentialMode::PerFragment => usize::from(has_char),
-            PotentialMode::PerLength => prev_context | usize::from(has_char),
-        }
-    }
+    ///
+    /// The prior decides what the bit means: the previous column's presence
+    /// (fragment-based priors) or whether any character has been placed yet
+    /// (sequence-length priors).
+    fn next_context(&self, prev_context: usize, has_char: bool) -> usize;
 
     /// Per-column increment given the previous context and current presence.
     fn increment(&self, prev_context: usize, has_char: bool, params: &[f64]) -> f64 {
@@ -157,10 +135,6 @@ impl NodePrior for ZeroPrior {
 
     fn step(&self, _params: &[f64]) -> f64 {
         0.0
-    }
-
-    fn mode(&self) -> PotentialMode {
-        PotentialMode::PerFragment
     }
 
     fn context_bits(&self) -> usize {
