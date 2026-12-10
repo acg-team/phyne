@@ -21,7 +21,7 @@ use fixedbitset::FixedBitSet;
 
 use crate::alignment::{AncestralAlignment, Mapping};
 use crate::phylo_info::PhyloInfo;
-use crate::transducer::{PairMachine, PairState, PotentialMode, TransducerModel};
+use crate::transducer::{PairMachine, PairState, TransducerModel};
 use crate::tree::NodeIdx;
 use crate::{bail, Result};
 
@@ -38,82 +38,6 @@ pub struct ReestimateResult {
     pub logl: f64,
     /// The new gap/presence mapping of the node.
     pub mapping: Mapping,
-}
-
-/// A linear potential over a sequence: `base + start + (len - 1) * step` for a
-/// non-empty sequence, or `base` for an empty one. `start` is paid either once
-/// per fragment ([`PotentialMode::PerFragment`]) or once per sequence
-/// ([`PotentialMode::PerLength`]).
-#[derive(Clone, Copy, Debug)]
-struct Potential {
-    base: f64,
-    start: f64,
-    step: f64,
-    mode: PotentialMode,
-}
-
-impl Potential {
-    fn zero(mode: PotentialMode) -> Self {
-        Self {
-            base: 0.0,
-            start: 0.0,
-            step: 0.0,
-            mode,
-        }
-    }
-
-    fn from_fn<F: Fn(&[usize]) -> f64>(f: F, mode: PotentialMode) -> Self {
-        let base = f(&[]);
-        let start = f(&[1]) - base;
-        let step = f(&[2]) - f(&[1]);
-        Self {
-            base,
-            start,
-            step,
-            mode,
-        }
-    }
-
-    fn add(self, other: Self) -> Self {
-        debug_assert_eq!(self.mode, other.mode);
-        Self {
-            base: self.base + other.base,
-            start: self.start + other.start,
-            step: self.step + other.step,
-            mode: self.mode,
-        }
-    }
-
-    fn scale(self, factor: f64) -> Self {
-        Self {
-            base: self.base * factor,
-            start: self.start * factor,
-            step: self.step * factor,
-            mode: self.mode,
-        }
-    }
-
-    fn increment(&self, previous_has_char: bool, has_char: bool, any_char_yet: bool) -> f64 {
-        if !has_char {
-            return 0.0;
-        }
-        match self.mode {
-            PotentialMode::PerFragment => {
-                if previous_has_char {
-                    self.step
-                } else {
-                    self.start
-                }
-            }
-            PotentialMode::PerLength => {
-                if any_char_yet {
-                    self.step
-                } else {
-                    self.start
-                }
-            }
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -134,8 +58,13 @@ struct NodeContext {
     neighbour_has: Vec<FixedBitSet>,
     /// Number of adjacent nodes with a character in each column (Dollo rule).
     adjacent_count: Vec<usize>,
-    /// Root prior (root only) and child-edge normalisers.
-    potential: Potential,
+    is_root: bool,
+    /// Multiplier of the root prior (1 for the root, 0 otherwise).
+    root_prior_scale: f64,
+    /// Multiplier of the edge parent prior (`-k_children`).
+    parent_prior_scale: f64,
+    /// Constant part of the objective (empty-sequence prior contributions).
+    potential_base: f64,
 }
 
 impl NodeContext {
@@ -193,13 +122,20 @@ impl NodeContext {
             })
             .collect();
 
-        let potential = node_potential(model, is_root, tree.children(node).len());
+        let k_children = tree.children(node).len();
+        let root_prior_scale = if is_root { 1.0 } else { 0.0 };
+        let parent_prior_scale = -(k_children as f64);
+        let potential_base = root_prior_scale * model.root_prior_base()
+            + parent_prior_scale * model.parent_prior_base();
 
         Ok(Self {
             edges,
             neighbour_has,
             adjacent_count,
-            potential,
+            is_root,
+            root_prior_scale,
+            parent_prior_scale,
+            potential_base,
         })
     }
 
@@ -208,87 +144,94 @@ impl NodeContext {
     }
 }
 
-/// Linear potential of the node's root prior (root only) and child-edge
-/// normalisers.
-fn node_potential<T: TransducerModel>(model: &T, is_root: bool, k_children: usize) -> Potential {
-    let mode = model.potential_mode();
-    let mut potential = Potential::zero(mode);
-    if is_root {
-        potential = potential.add(Potential::from_fn(|f| model.ln_root_prior(f), mode));
-    }
-    potential
-        .add(Potential::from_fn(|f| model.edge_normalizer(f), mode).scale(-(k_children as f64)))
-}
-
-/// Encoding of the DP state: one pair-machine state per incident edge, plus
-/// `v_has_char` and `any_char_yet`.
+/// Encoding of the DP state: one pair-machine state per incident edge and the
+/// persistent contexts of the root and parent priors.
 struct StateSpace {
     n_edges: usize,
+    root_bits: usize,
+    parent_bits: usize,
 }
 
 impl StateSpace {
-    fn new(n_edges: usize) -> Self {
-        Self { n_edges }
+    fn new(n_edges: usize, root_bits: usize, parent_bits: usize) -> Self {
+        Self {
+            n_edges,
+            root_bits,
+            parent_bits,
+        }
     }
 
     fn len(&self) -> usize {
-        N_MACHINE_STATES.pow(self.n_edges as u32) * 4
+        N_MACHINE_STATES.pow(self.n_edges as u32)
+            * (1usize << self.root_bits)
+            * (1usize << self.parent_bits)
     }
 
     fn initial_state(&self) -> usize {
-        self.encode(&vec![NOT_STARTED; self.n_edges], false, false)
+        self.encode(&vec![NOT_STARTED; self.n_edges], 0, 0)
     }
 
-    fn encode(&self, machine_states: &[usize], v_has_char: bool, any_char_yet: bool) -> usize {
+    fn encode(&self, machine_states: &[usize], root_ctx: usize, parent_ctx: usize) -> usize {
         let mut tuple = 0usize;
         for &state in machine_states {
             tuple = tuple * N_MACHINE_STATES + state;
         }
-        (tuple * 2 + usize::from(v_has_char)) * 2 + usize::from(any_char_yet)
+        let root_mask = (1usize << self.root_bits) - 1;
+        let parent_mask = (1usize << self.parent_bits) - 1;
+        ((tuple << self.root_bits) | (root_ctx & root_mask)) << self.parent_bits
+            | (parent_ctx & parent_mask)
     }
 
-    fn decode(&self, state: usize) -> (Vec<usize>, bool, bool) {
-        let any_char_yet = state % 2 == 1;
-        let mut rest = state / 2;
-        let v_has_char = rest % 2 == 1;
-        rest /= 2;
+    fn decode(&self, state: usize) -> (Vec<usize>, usize, usize) {
+        let parent_mask = (1usize << self.parent_bits) - 1;
+        let parent_ctx = state & parent_mask;
+        let mut rest = state >> self.parent_bits;
+        let root_mask = (1usize << self.root_bits) - 1;
+        let root_ctx = rest & root_mask;
+        rest >>= self.root_bits;
         let mut machine_states = vec![0usize; self.n_edges];
         for slot in machine_states.iter_mut().rev() {
             *slot = rest % N_MACHINE_STATES;
             rest /= N_MACHINE_STATES;
         }
-        (machine_states, v_has_char, any_char_yet)
+        (machine_states, root_ctx, parent_ctx)
     }
 }
 
 /// Incremental score and next state of one Viterbi move, or `None` if a
 /// required machine transition is forbidden.
-fn transition(
+struct Step<'a> {
+    site: usize,
+    machine_states: &'a [usize],
+    prev_root_ctx: usize,
+    prev_parent_ctx: usize,
+    v_has_char: bool,
+}
+
+fn transition<T: TransducerModel>(
     context: &NodeContext,
     space: &StateSpace,
-    site: usize,
-    machine_states: &[usize],
-    prev_has_char: bool,
-    any_char_yet: bool,
-    v_has_char: bool,
+    model: &T,
+    step: &Step<'_>,
 ) -> Option<(f64, usize)> {
     let mut score = 0.0;
-    let mut new_machine_states = machine_states.to_vec();
+    let mut new_machine_states = step.machine_states.to_vec();
     for (edge_idx, edge) in context.edges.iter().enumerate() {
-        let neighbor_has_char = context.neighbour_has[edge_idx].contains(site);
+        let neighbor_has_char = context.neighbour_has[edge_idx].contains(step.site);
         let (parent_has_char, child_has_char) = if edge.v_is_parent {
-            (v_has_char, neighbor_has_char)
+            (step.v_has_char, neighbor_has_char)
         } else {
-            (neighbor_has_char, v_has_char)
+            (neighbor_has_char, step.v_has_char)
         };
         let Some(pair_state) = PairState::from_presence(parent_has_char, child_has_char) else {
             continue;
         };
         let state_idx = pair_state as usize;
-        let weight = if machine_states[edge_idx] == NOT_STARTED {
+        let weight = if step.machine_states[edge_idx] == NOT_STARTED {
             edge.machine.ln_start(state_idx)
         } else {
-            edge.machine.ln_trans(machine_states[edge_idx], state_idx)
+            edge.machine
+                .ln_trans(step.machine_states[edge_idx], state_idx)
         };
         if weight == f64::NEG_INFINITY {
             return None;
@@ -296,20 +239,23 @@ fn transition(
         score += weight;
         new_machine_states[edge_idx] = state_idx;
     }
-    score += context
-        .potential
-        .increment(prev_has_char, v_has_char, any_char_yet);
-    let any_char_cur = any_char_yet || v_has_char;
+    score +=
+        context.root_prior_scale * model.root_prior_increment(step.prev_root_ctx, step.v_has_char);
+    score += context.parent_prior_scale
+        * model.parent_prior_increment(step.prev_parent_ctx, step.v_has_char);
+    let next_root_ctx = model.root_prior_next_context(step.prev_root_ctx, step.v_has_char);
+    let next_parent_ctx = model.parent_prior_next_context(step.prev_parent_ctx, step.v_has_char);
     Some((
         score,
-        space.encode(&new_machine_states, v_has_char, any_char_cur),
+        space.encode(&new_machine_states, next_root_ctx, next_parent_ctx),
     ))
 }
 
 /// Runs one Viterbi column, filling `next` and the backpointers for `site`.
-fn viterbi_step(
+fn viterbi_step<T: TransducerModel>(
     context: &NodeContext,
     space: &StateSpace,
+    model: &T,
     site: usize,
     prev: &[f64],
     next: &mut [f64],
@@ -319,21 +265,20 @@ fn viterbi_step(
         if prev_score == f64::NEG_INFINITY {
             continue;
         }
-        let (machine_states, prev_has_char, any_char_yet) = space.decode(prev_state);
+        let (machine_states, root_ctx, parent_ctx) = space.decode(prev_state);
         for v_has_char in [false, true] {
             // Dollo: a gap is forbidden between two adjacent characters.
             if !v_has_char && context.adjacent_count[site] >= 2 {
                 continue;
             }
-            let Some((increment, next_state)) = transition(
-                context,
-                space,
+            let step = Step {
                 site,
-                &machine_states,
-                prev_has_char,
-                any_char_yet,
+                machine_states: &machine_states,
+                prev_root_ctx: root_ctx,
+                prev_parent_ctx: parent_ctx,
                 v_has_char,
-            ) else {
+            };
+            let Some((increment, next_state)) = transition(context, space, model, &step) else {
                 continue;
             };
             let total = prev_score + increment;
@@ -355,7 +300,7 @@ fn finalize(context: &NodeContext, space: &StateSpace, scores: &[f64]) -> Option
             continue;
         }
         let (machine_states, _, _) = space.decode(state);
-        let mut total = score + context.potential.base;
+        let mut total = score + context.potential_base;
         for (edge_idx, edge) in context.edges.iter().enumerate() {
             let machine_state = machine_states[edge_idx];
             total += if machine_state == NOT_STARTED {
@@ -394,9 +339,10 @@ fn backtrack(
 
 /// Runs the Viterbi DP over all columns, returning the best score and `v`'s
 /// presence bit per column.
-fn viterbi(
+fn viterbi<T: TransducerModel>(
     context: &NodeContext,
     space: &StateSpace,
+    model: &T,
     n_columns: usize,
 ) -> Option<(f64, FixedBitSet)> {
     let mut prev = vec![f64::NEG_INFINITY; space.len()];
@@ -405,7 +351,7 @@ fn viterbi(
 
     for site in 0..n_columns {
         let mut next = vec![f64::NEG_INFINITY; space.len()];
-        viterbi_step(context, space, site, &prev, &mut next, &mut back);
+        viterbi_step(context, space, model, site, &prev, &mut next, &mut back);
         prev = next;
     }
 
@@ -435,8 +381,17 @@ pub(crate) fn reestimate_node<T: TransducerModel, AA: AncestralAlignment>(
     node: &NodeIdx,
 ) -> Result<ReestimateResult> {
     let context = NodeContext::new(phylo, model, node)?;
-    let space = StateSpace::new(context.n_edges());
-    let Some((logl, has_char)) = viterbi(&context, &space, phylo.msa.len()) else {
+    let root_bits = if context.is_root {
+        model.root_prior_context_bits()
+    } else {
+        0
+    };
+    let space = StateSpace::new(
+        context.n_edges(),
+        root_bits,
+        model.parent_prior_context_bits(),
+    );
+    let Some((logl, has_char)) = viterbi(&context, &space, model, phylo.msa.len()) else {
         bail!(
             AncestralAlignment,
             "no valid re-estimation path for node {node}"
@@ -455,7 +410,10 @@ mod private_tests {
 
     use super::*;
     use crate::alignment::{Alignment, Sequences, MASA};
-    use crate::transducer::tkf::{TKF92Prior, TKF92Transducer, TKF92TransducerAlifritz};
+    use crate::transducer::tkf::{
+        AlifritzMachine, FragmentAwarePrior, SeqLenPrior, TKF92Model, TKF92Prior, TKF92Transducer,
+        TKF92TransducerAlifritz,
+    };
     use crate::transducer::{ln_path_score, Accum};
     use crate::{record_wo_desc as record, tree};
 
@@ -854,6 +812,22 @@ mod private_tests {
     fn reestimate_internal_node_matches_brute_force_alifritz_seq_len() {
         check(
             TKF92TransducerAlifritz::new_with_prior(&[1.0, 1.1, 0.5], TKF92Prior::SeqLen),
+            cherry_phylo(),
+            "I",
+        );
+    }
+
+    /// Root prior and parent prior from different families: exercises the
+    /// generalised potential (fragment-aware root + length-only parent).
+    #[test]
+    fn reestimate_internal_node_matches_brute_force_mixed_priors() {
+        check(
+            TKF92Model::compose(
+                AlifritzMachine,
+                FragmentAwarePrior,
+                SeqLenPrior,
+                &[1.0, 1.1, 0.5],
+            ),
             cherry_phylo(),
             "I",
         );

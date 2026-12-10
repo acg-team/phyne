@@ -47,6 +47,89 @@ pub enum PotentialMode {
     PerLength,
 }
 
+/// Strategy that builds the pair transducer for one edge of a given length.
+pub trait EdgeMachine: Clone + Display {
+    /// Builds the conditional [`PairMachine`] for a branch of length `time`.
+    fn machine(&self, time: f64, params: &[f64]) -> PairMachine;
+}
+
+/// A prior (or normaliser) over a node's sequence, expressed as a linear
+/// potential: an empty sequence contributes `base`, the first character of a
+/// "unit" contributes `start`, and every further character contributes `step`.
+///
+/// The same trait is used for the root prior and for the edge parent prior
+/// (normaliser); the two are independent, so they can be different types.
+pub trait NodePrior: Clone + Display {
+    /// Prior of a complete observed sequence, given its fragment lengths.
+    fn ln_prior(&self, fragments: &[usize], params: &[f64]) -> f64;
+
+    /// Contribution of an empty sequence.
+    fn base(&self, params: &[f64]) -> f64;
+
+    /// Contribution of the first character of a unit.
+    fn start(&self, params: &[f64]) -> f64;
+
+    /// Contribution of every further character of a unit.
+    fn step(&self, params: &[f64]) -> f64;
+
+    /// How `start`/`step` are applied over a sequence.
+    fn mode(&self) -> PotentialMode;
+
+    /// `(base, start, step)` in one value.
+    fn coefficients(&self, params: &[f64]) -> PriorCoefficients {
+        PriorCoefficients {
+            base: self.base(params),
+            start: self.start(params),
+            step: self.step(params),
+        }
+    }
+
+    /// Number of persistent context bits this prior needs across columns.
+    ///
+    /// Both supported modes use one bit: the previous column's presence
+    /// (`PerFragment`) or whether any character has been placed yet
+    /// (`PerLength`). Stateless priors override this to `0`.
+    fn context_bits(&self) -> usize {
+        1
+    }
+
+    /// Advances the persistent context by one column and returns the new value.
+    fn next_context(&self, prev_context: usize, has_char: bool) -> usize {
+        match self.mode() {
+            PotentialMode::PerFragment => usize::from(has_char),
+            PotentialMode::PerLength => prev_context | usize::from(has_char),
+        }
+    }
+
+    /// Per-column increment given the previous context and current presence.
+    fn increment(&self, prev_context: usize, has_char: bool, params: &[f64]) -> f64 {
+        self.coefficients(params).increment(prev_context, has_char)
+    }
+}
+
+/// The linear coefficients of a [`NodePrior`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PriorCoefficients {
+    pub base: f64,
+    pub start: f64,
+    pub step: f64,
+}
+
+impl PriorCoefficients {
+    /// Per-column increment for these coefficients, given the current presence
+    /// and the prior's persistent `context` bit (bit 0: start vs continue).
+    pub fn increment(&self, prev_context: usize, has_char: bool) -> f64 {
+        if !has_char {
+            return 0.0;
+        }
+        if prev_context & 1 == 0 {
+            self.start
+        } else {
+            self.step
+        }
+    }
+}
+
 /// A pluggable evolutionary indel model represented as a conditionally-normalised
 /// pair transducer (a pair HMM that reads a parent sequence and emits a child
 /// sequence).
@@ -94,15 +177,44 @@ pub trait TransducerModel: Clone + Display {
         0.0
     }
 
-    /// How [`TransducerModel::ln_root_prior`] and
-    /// [`TransducerModel::edge_normalizer`] decompose over a sequence, used by
-    /// the single-node re-estimation DP to score a candidate sequence
-    /// incrementally.
-    ///
-    /// The default is [`PotentialMode::PerFragment`], which matches the
-    /// fragment-aware TKF92 priors.
-    fn potential_mode(&self) -> PotentialMode {
-        PotentialMode::PerFragment
+    /// Number of persistent context bits of the root prior.
+    fn root_prior_context_bits(&self) -> usize {
+        0
+    }
+
+    /// Number of persistent context bits of the edge parent prior.
+    fn parent_prior_context_bits(&self) -> usize {
+        0
+    }
+
+    /// Advances the root prior's persistent context by one column.
+    fn root_prior_next_context(&self, context: usize, _has_char: bool) -> usize {
+        context
+    }
+
+    /// Advances the parent prior's persistent context by one column.
+    fn parent_prior_next_context(&self, context: usize, _has_char: bool) -> usize {
+        context
+    }
+
+    /// Base contribution of the root prior.
+    fn root_prior_base(&self) -> f64 {
+        0.0
+    }
+
+    /// Base contribution of the edge parent prior.
+    fn parent_prior_base(&self) -> f64 {
+        0.0
+    }
+
+    /// Per-column increment of the root prior.
+    fn root_prior_increment(&self, _prev_context: usize, _has_char: bool) -> f64 {
+        0.0
+    }
+
+    /// Per-column increment of the edge parent prior.
+    fn parent_prior_increment(&self, _prev_context: usize, _has_char: bool) -> f64 {
+        0.0
     }
 }
 

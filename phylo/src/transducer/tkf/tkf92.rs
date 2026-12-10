@@ -15,75 +15,32 @@
 
 use std::fmt::Display;
 
-use crate::likelihood::{ParamRange, PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE};
-use crate::transducer::{PairMachine, PairState, TransducerModel};
-
-/// Default `lambda` if an invalid value is provided.
-pub const DEFAULT_LAMBDA: f64 = 1.0;
-/// Default `mu` if an invalid value is provided.
-pub const DEFAULT_MU: f64 = 1.1;
-/// Default `r` if an invalid value is provided.
-pub const DEFAULT_R: f64 = 0.5;
+use super::{FragmentAwarePrior, TKF92Model, ZeroPrior};
+use crate::transducer::{EdgeMachine, PairMachine, PairState};
 
 /// For the function [`u`]: only for shorter times than this we use the Taylor approximation.
 static SHORT_TIME_U: f64 = 1e-5;
 /// The critical threshold used for condition 4 of [`u`].
 static X86_CRITICAL_THRESHOLD_U: f64 = 1e-11;
 
-/// TKF92 indel model, parameterised by `lambda`, `mu` and `r`, implemented as an
-/// exact per-edge pair transducer.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TKF92Transducer {
-    /// `[lambda, mu, r]`.
-    params: Vec<f64>,
-    /// precomputed `ln(r)`.
-    ln_r: f64,
-    /// precomputed `ln((1 - r) / r)`.
-    ln_one_minus_r_over_r: f64,
-}
+/// Edge machine of the plain TKF92 transducer: the geometric fragment factor
+/// `r` is carried only by insertions. Inherited fragments already got their
+/// length factor from the root prior / the edge where they were inserted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InsertOnlyMachine;
 
-impl TKF92Transducer {
-    /// Creates a TKF92 transducer from `[lambda, mu, r]`. Invalid parameters are
-    /// replaced by defaults.
-    pub fn new(params: &[f64]) -> Self {
-        let mut params = params.to_vec();
-        params.resize(3, 0.0);
-        validate_lambda_mu(&mut params);
-        validate_r(&mut params);
+impl EdgeMachine for InsertOnlyMachine {
+    fn machine(&self, time: f64, params: &[f64]) -> PairMachine {
+        let lambda = params[0];
+        let mu = params[1];
         let r = params[2];
-        Self {
-            params,
-            ln_r: r.ln(),
-            ln_one_minus_r_over_r: ((-r).ln_1p()) - r.ln(),
-        }
-    }
-
-    /// The insertion rate `lambda`.
-    pub fn lambda(&self) -> f64 {
-        self.params[0]
-    }
-
-    /// The deletion rate `mu`.
-    pub fn mu(&self) -> f64 {
-        self.params[1]
-    }
-
-    /// The fragment length parameter `r`.
-    pub fn r(&self) -> f64 {
-        self.params[2]
-    }
-}
-
-impl TransducerModel for TKF92Transducer {
-    fn machine(&self, time: f64) -> PairMachine {
-        let lambda = self.lambda();
-        let mu = self.mu();
+        let ln_r = r.ln();
+        let ln_one_minus_r_over_r = (-r).ln_1p() - ln_r;
         let ln_beta = ln_beta(lambda, mu, time);
         let ln_h1 = ln_h1(lambda, mu, ln_beta, time);
         let ln_n0 = ln_n0(mu, ln_beta);
-        let ln_insertion = lambda.ln() + ln_beta + self.ln_one_minus_r_over_r;
+        let ln_insertion = lambda.ln() + ln_beta + ln_one_minus_r_over_r;
         let ln_eta = eta(lambda, mu, ln_beta, time);
-        let ln_r = self.ln_r;
         // Immortal-link factor of the child sequence (see TKF links model). It is
         // a per-edge constant, so adding it to every start (and to the empty path)
         // multiplies the whole edge score by `1 - lambda * beta` exactly once.
@@ -127,78 +84,23 @@ impl TransducerModel for TKF92Transducer {
             ln_start_to_end,
         )
     }
-
-    fn ln_root_prior(&self, root_fragments: &[usize]) -> f64 {
-        // Fragment-aware TKF91 root prior. The number of root fragments is
-        // geometric (parameter `1 - q`, `q = lambda/mu`), and each fragment of
-        // length `L` has geometric length probability `(1 - r) r^(L-1)`:
-        //     P(root) = (1 - q) * prod_fragments [ q * (1 - r) * r^(L_f - 1) ].
-        // An empty root corresponds to the immortal link not spawning a fragment,
-        // which has probability `1 - q`.
-        let q = self.lambda() / self.mu();
-        if root_fragments.is_empty() {
-            return (1.0 - q).ln();
-        }
-        let ln_one_minus_r = (1.0 - self.r()).ln();
-        let mut logl = (1.0 - q).ln();
-        for &length in root_fragments {
-            logl += q.ln() + ln_one_minus_r + (length as f64 - 1.0) * self.ln_r;
-        }
-        logl
-    }
-
-    fn params(&self) -> &[f64] {
-        &self.params
-    }
-
-    fn set_param(&mut self, idx: usize, value: f64) {
-        self.params[idx] = value;
-        if idx == 2 {
-            self.ln_r = value.ln();
-            self.ln_one_minus_r_over_r = (-value).ln_1p() - value.ln();
-        }
-    }
-
-    fn param_range(&self, idx: usize) -> ParamRange {
-        match idx {
-            0 => (f64::EPSILON, self.mu() - f64::EPSILON),
-            1 => (self.lambda() + f64::EPSILON, f64::MAX),
-            2 => PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE,
-            _ => panic!("invalid TKF92 parameter index: {idx}"),
-        }
-    }
 }
 
-impl Display for TKF92Transducer {
+impl Display for InsertOnlyMachine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "TKF92 transducer with lambda = {}, mu = {}, r = {}",
-            self.lambda(),
-            self.mu(),
-            self.r()
-        )
+        write!(f, "insertion-only machine")
     }
 }
 
-/// Validates `lambda` and `mu`, replacing invalid values by defaults.
-fn validate_lambda_mu(params: &mut [f64]) {
-    let lambda = params[0];
-    let mu = params[1];
-    if lambda <= 0.0 && mu <= 0.0 {
-        params[0] = DEFAULT_LAMBDA;
-        params[1] = DEFAULT_MU;
-    } else if lambda <= 0.0 {
-        params[0] = 0.9 * mu;
-    } else if mu <= lambda {
-        params[1] = lambda / 0.9;
-    }
-}
+/// Plain TKF92 transducer: insertion-only edge machine, fragment-aware root
+/// prior, and no edge parent prior.
+pub type TKF92Transducer = TKF92Model<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>;
 
-/// Validates `r`, replacing invalid values by the default.
-fn validate_r(params: &mut [f64]) {
-    if params[2] <= 0.0 || params[2] >= 1.0 {
-        params[2] = DEFAULT_R;
+impl TKF92Model<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior> {
+    /// Creates the plain TKF92 transducer from `[lambda, mu, r]`. Invalid
+    /// parameters are replaced by defaults.
+    pub fn new(params: &[f64]) -> Self {
+        TKF92Model::compose(InsertOnlyMachine, FragmentAwarePrior, ZeroPrior, params)
     }
 }
 
@@ -280,7 +182,7 @@ mod private_tests {
     use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder};
     use crate::tkf_model::tkf92::blocks_of_alignment;
     use crate::tkf_model::{TKF92FixedIndelCostBuilder, TKF92IndelCostBuilder};
-    use crate::transducer::{logsumexp, TransducerIndelCostBuilder};
+    use crate::transducer::{logsumexp, TransducerIndelCostBuilder, TransducerModel};
     use crate::tree::tree_parser::from_newick;
     use crate::tree::NodeIdx;
     use crate::{record_wo_desc as record, tree};
@@ -336,11 +238,13 @@ mod private_tests {
         // Every start includes the immortal-link term once; only the Insert start
         // carries the geometric fragment factor `r`.
         let h1 = ln_h1(model.lambda(), model.mu(), ln_beta, time);
-        let ins = model.lambda().ln() + ln_beta + model.ln_one_minus_r_over_r;
+        let r = model.r();
+        let ln_one_minus_r_over_r = (-r).ln_1p() - r.ln();
+        let ins = model.lambda().ln() + ln_beta + ln_one_minus_r_over_r;
         assert_relative_eq!(machine.ln_start(0), ln_immortal + h1, epsilon = 1e-12);
         assert_relative_eq!(
             machine.ln_start(1),
-            ln_immortal + model.ln_r + ins,
+            ln_immortal + r.ln() + ins,
             epsilon = 1e-12
         );
     }

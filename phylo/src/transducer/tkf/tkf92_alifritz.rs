@@ -13,12 +13,8 @@
 
 use std::fmt::Display;
 
-use crate::likelihood::{ParamRange, PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE};
-use crate::transducer::{PairMachine, PairState, PotentialMode, TransducerModel};
-
-const DEFAULT_LAMBDA: f64 = 1.0;
-const DEFAULT_MU: f64 = 1.1;
-const DEFAULT_R: f64 = 0.5;
+use super::{FragmentAwarePrior, FragmentLengthPrior, SeqLenPrior, TKF92Model};
+use crate::transducer::{EdgeMachine, NodePrior, PairMachine, PairState, PotentialMode};
 
 // States of the initial transducer (mirrors `get_TKF1_Transducer` in BAli-Phy).
 const START: usize = 0;
@@ -43,19 +39,180 @@ pub enum TKF92Prior {
     SeqLen,
 }
 
-/// TKF92 model as a conditionally-normalised pair HMM whose emitting states
-/// (Match, Insert, Delete) carry the geometric fragment continuation `r`, built
-/// via BAli-Phy-style silent-state elimination and `fragmentize`. The root prior
-/// and per-edge normalizer are governed by [`TKF92Prior`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct TKF92TransducerAlifritz {
-    /// `[lambda, mu, r]`.
-    params: Vec<f64>,
-    /// How the root prior and per-edge normalizer are computed.
+/// Edge machine built with BAli-Phy's TKF91 transducer construction
+/// (`get_TKF1_Transducer`), silent-state elimination and `fragmentize` (an `r`
+/// self-loop on every emitting state).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AlifritzMachine;
+
+impl EdgeMachine for AlifritzMachine {
+    fn machine(&self, time: f64, params: &[f64]) -> PairMachine {
+        machine(time, params[0], params[1], params[2])
+    }
+}
+
+impl Display for AlifritzMachine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Alifritz machine")
+    }
+}
+
+/// Root prior selected by [`TKF92Prior`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlifritzRootPrior {
     prior: TKF92Prior,
 }
 
-impl TKF92TransducerAlifritz {
+impl AlifritzRootPrior {
+    /// The selected prior mode.
+    pub fn prior(&self) -> TKF92Prior {
+        self.prior
+    }
+
+    fn fragment_aware(&self) -> FragmentAwarePrior {
+        FragmentAwarePrior
+    }
+}
+
+impl NodePrior for AlifritzRootPrior {
+    fn ln_prior(&self, fragments: &[usize], params: &[f64]) -> f64 {
+        match self.prior {
+            TKF92Prior::FragmentAware => self.fragment_aware().ln_prior(fragments, params),
+            TKF92Prior::SeqLen => SeqLenPrior.ln_prior(fragments, params),
+        }
+    }
+
+    fn base(&self, params: &[f64]) -> f64 {
+        match self.prior {
+            TKF92Prior::FragmentAware => self.fragment_aware().base(params),
+            TKF92Prior::SeqLen => SeqLenPrior.base(params),
+        }
+    }
+
+    fn start(&self, params: &[f64]) -> f64 {
+        match self.prior {
+            TKF92Prior::FragmentAware => self.fragment_aware().start(params),
+            TKF92Prior::SeqLen => SeqLenPrior.start(params),
+        }
+    }
+
+    fn step(&self, params: &[f64]) -> f64 {
+        match self.prior {
+            TKF92Prior::FragmentAware => self.fragment_aware().step(params),
+            TKF92Prior::SeqLen => SeqLenPrior.step(params),
+        }
+    }
+
+    fn mode(&self) -> PotentialMode {
+        match self.prior {
+            TKF92Prior::FragmentAware => PotentialMode::PerFragment,
+            TKF92Prior::SeqLen => PotentialMode::PerLength,
+        }
+    }
+
+    fn context_bits(&self) -> usize {
+        match self.prior {
+            TKF92Prior::FragmentAware => self.fragment_aware().context_bits(),
+            TKF92Prior::SeqLen => SeqLenPrior.context_bits(),
+        }
+    }
+
+    fn next_context(&self, prev_context: usize, has_char: bool) -> usize {
+        match self.prior {
+            TKF92Prior::FragmentAware => self.fragment_aware().next_context(prev_context, has_char),
+            TKF92Prior::SeqLen => SeqLenPrior.next_context(prev_context, has_char),
+        }
+    }
+}
+
+impl Display for AlifritzRootPrior {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "root prior ({:?})", self.prior)
+    }
+}
+
+/// Edge parent prior (normaliser) selected by [`TKF92Prior`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlifritzParentPrior {
+    prior: TKF92Prior,
+}
+
+impl AlifritzParentPrior {
+    /// The selected prior mode.
+    pub fn prior(&self) -> TKF92Prior {
+        self.prior
+    }
+
+    fn fragment_aware(&self) -> FragmentLengthPrior {
+        FragmentLengthPrior
+    }
+}
+
+impl NodePrior for AlifritzParentPrior {
+    fn ln_prior(&self, fragments: &[usize], params: &[f64]) -> f64 {
+        match self.prior {
+            TKF92Prior::FragmentAware => self.fragment_aware().ln_prior(fragments, params),
+            TKF92Prior::SeqLen => SeqLenPrior.ln_prior(fragments, params),
+        }
+    }
+
+    fn base(&self, params: &[f64]) -> f64 {
+        match self.prior {
+            TKF92Prior::FragmentAware => self.fragment_aware().base(params),
+            TKF92Prior::SeqLen => SeqLenPrior.base(params),
+        }
+    }
+
+    fn start(&self, params: &[f64]) -> f64 {
+        match self.prior {
+            TKF92Prior::FragmentAware => self.fragment_aware().start(params),
+            TKF92Prior::SeqLen => SeqLenPrior.start(params),
+        }
+    }
+
+    fn step(&self, params: &[f64]) -> f64 {
+        match self.prior {
+            TKF92Prior::FragmentAware => self.fragment_aware().step(params),
+            TKF92Prior::SeqLen => SeqLenPrior.step(params),
+        }
+    }
+
+    fn mode(&self) -> PotentialMode {
+        match self.prior {
+            TKF92Prior::FragmentAware => PotentialMode::PerFragment,
+            TKF92Prior::SeqLen => PotentialMode::PerLength,
+        }
+    }
+
+    fn context_bits(&self) -> usize {
+        match self.prior {
+            TKF92Prior::FragmentAware => self.fragment_aware().context_bits(),
+            TKF92Prior::SeqLen => SeqLenPrior.context_bits(),
+        }
+    }
+
+    fn next_context(&self, prev_context: usize, has_char: bool) -> usize {
+        match self.prior {
+            TKF92Prior::FragmentAware => self.fragment_aware().next_context(prev_context, has_char),
+            TKF92Prior::SeqLen => SeqLenPrior.next_context(prev_context, has_char),
+        }
+    }
+}
+
+impl Display for AlifritzParentPrior {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "parent prior ({:?})", self.prior)
+    }
+}
+
+/// TKF92 model as a conditionally-normalised pair HMM whose emitting states
+/// carry the geometric fragment continuation `r`, built via BAli-Phy-style
+/// silent-state elimination and `fragmentize`. The root prior and per-edge
+/// normalizer are governed by [`TKF92Prior`].
+pub type TKF92TransducerAlifritz =
+    TKF92Model<AlifritzMachine, AlifritzRootPrior, AlifritzParentPrior>;
+
+impl TKF92Model<AlifritzMachine, AlifritzRootPrior, AlifritzParentPrior> {
     /// Creates a TKF92 model from `[lambda, mu, r]`, replacing invalid values by
     /// defaults, using the fragment-aware [`TKF92Prior::FragmentAware`] mode.
     pub fn new(params: &[f64]) -> Self {
@@ -65,120 +222,17 @@ impl TKF92TransducerAlifritz {
     /// Creates a TKF92 model from `[lambda, mu, r]` and the given
     /// [`TKF92Prior`], replacing invalid values by defaults.
     pub fn new_with_prior(params: &[f64], prior: TKF92Prior) -> Self {
-        let mut params = params.to_vec();
-        params.resize(3, 0.0);
-        validate_lambda_mu(&mut params);
-        validate_r(&mut params);
-        Self { params, prior }
+        TKF92Model::compose(
+            AlifritzMachine,
+            AlifritzRootPrior { prior },
+            AlifritzParentPrior { prior },
+            params,
+        )
     }
 
     /// The prior / normalizer mode in use.
     pub fn prior(&self) -> TKF92Prior {
-        self.prior
-    }
-
-    /// The insertion rate `lambda`.
-    pub fn lambda(&self) -> f64 {
-        self.params[0]
-    }
-
-    /// The deletion rate `mu`.
-    pub fn mu(&self) -> f64 {
-        self.params[1]
-    }
-
-    /// The fragment length parameter `r`.
-    pub fn r(&self) -> f64 {
-        self.params[2]
-    }
-}
-
-impl TransducerModel for TKF92TransducerAlifritz {
-    fn machine(&self, time: f64) -> PairMachine {
-        machine(time, self.lambda(), self.mu(), self.r())
-    }
-
-    fn ln_root_prior(&self, root_fragments: &[usize]) -> f64 {
-        let q = self.lambda() / self.mu();
-        let r = self.r();
-        match self.prior {
-            TKF92Prior::SeqLen => {
-                let len: usize = root_fragments.iter().sum();
-                logprob_of_seqlen(q, r, len)
-            }
-            TKF92Prior::FragmentAware => {
-                // Fragment-aware P(root) = (1 - q) * prod_fragments [ q (1 - r) r^(L_f - 1) ].
-                if root_fragments.is_empty() {
-                    return (1.0 - q).ln();
-                }
-                let ln_one_minus_r = (1.0 - r).ln();
-                let mut logl = (1.0 - q).ln();
-                for &length in root_fragments {
-                    logl += q.ln() + ln_one_minus_r + (length as f64 - 1.0) * r.ln();
-                }
-                logl
-            }
-        }
-    }
-
-    fn edge_normalizer(&self, parent_fragments: &[usize]) -> f64 {
-        let r = self.r();
-        match self.prior {
-            TKF92Prior::SeqLen => {
-                let len: usize = parent_fragments.iter().sum();
-                logprob_of_seqlen(self.lambda() / self.mu(), r, len)
-            }
-            TKF92Prior::FragmentAware => {
-                // The conditional transducer re-charges the parent's
-                // fragment-length factor `(1 - r) r^(L-1)` for every inherited
-                // Match/Delete fragment. Those factors belong to the parent (they
-                // are already part of its own prior/ancestral edge), so they are
-                // removed here to leave a proper `P(child | parent)`.
-                let ln_one_minus_r = (1.0 - r).ln();
-                let ln_r = r.ln();
-                let mut normalizer = 0.0;
-                for &length in parent_fragments {
-                    normalizer += ln_one_minus_r + (length as f64 - 1.0) * ln_r;
-                }
-                normalizer
-            }
-        }
-    }
-
-    fn params(&self) -> &[f64] {
-        &self.params
-    }
-
-    fn set_param(&mut self, idx: usize, value: f64) {
-        self.params[idx] = value;
-    }
-
-    fn param_range(&self, idx: usize) -> ParamRange {
-        match idx {
-            0 => (f64::EPSILON, self.mu() - f64::EPSILON),
-            1 => (self.lambda() + f64::EPSILON, f64::MAX),
-            2 => PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE,
-            _ => panic!("invalid TKF92 parameter index: {idx}"),
-        }
-    }
-
-    fn potential_mode(&self) -> PotentialMode {
-        match self.prior {
-            TKF92Prior::FragmentAware => PotentialMode::PerFragment,
-            TKF92Prior::SeqLen => PotentialMode::PerLength,
-        }
-    }
-}
-
-impl Display for TKF92TransducerAlifritz {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "TKF92 (conditional transducer) with lambda = {}, mu = {}, r = {}",
-            self.lambda(),
-            self.mu(),
-            self.r()
-        )
+        self.root_prior().prior
     }
 }
 
@@ -265,43 +319,6 @@ fn remove_one_state(q: &mut [Vec<f64>], s: usize) {
     }
 }
 
-/// Validates `lambda` and `mu`, replacing invalid values by defaults.
-fn validate_lambda_mu(params: &mut [f64]) {
-    let lambda = params[0];
-    let mu = params[1];
-    if lambda <= 0.0 && mu <= 0.0 {
-        params[0] = DEFAULT_LAMBDA;
-        params[1] = DEFAULT_MU;
-    } else if lambda <= 0.0 {
-        params[0] = 0.9 * mu;
-    } else if mu <= lambda {
-        params[1] = lambda / 0.9;
-    }
-}
-
-/// Validates `r`, replacing invalid values by the default.
-fn validate_r(params: &mut [f64]) {
-    if params[2] <= 0.0 || params[2] >= 1.0 {
-        params[2] = DEFAULT_R;
-    }
-}
-
-/// ALIFRITZ's marginal sequence-length equilibrium prior, `logprob_of_seqlen`
-/// (Fleissner et al. 2005): the TKF2 equilibrium length distribution with
-/// `q = lambda/mu`, summing over all fragmentations that give total length
-/// `len`:
-///
-/// ```text
-/// len == 0:  ln(1 - q)
-/// len >= 1:  ln(1-q) + ln(q) + ln(1-r) + (len-1) * ln(q(1-r) + r)
-/// ```
-fn logprob_of_seqlen(q: f64, r: f64, len: usize) -> f64 {
-    if len == 0 {
-        return (1.0 - q).ln();
-    }
-    (1.0 - q).ln() + q.ln() + (1.0 - r).ln() + (len as f64 - 1.0) * ((1.0 - r) * q + r).ln()
-}
-
 #[cfg(test)]
 #[cfg_attr(coverage, coverage(off))]
 mod private_tests {
@@ -310,6 +327,8 @@ mod private_tests {
     use approx::assert_relative_eq;
 
     use super::*;
+    use crate::transducer::tkf::logprob_of_seqlen;
+    use crate::transducer::TransducerModel;
 
     #[test]
     fn machine_has_three_emitting_states() {
@@ -441,13 +460,12 @@ mod private_tests {
             );
         }
         // A single fragment of length one: both priors coincide.
-        for fragments in [vec![1usize]] {
-            assert_relative_eq!(
-                frag.ln_root_prior(&fragments),
-                len.ln_root_prior(&fragments),
-                epsilon = 1e-12
-            );
-        }
+        let fragments = vec![1usize];
+        assert_relative_eq!(
+            frag.ln_root_prior(&fragments),
+            len.ln_root_prior(&fragments),
+            epsilon = 1e-12
+        );
     }
 
     #[test]
@@ -541,8 +559,7 @@ mod private_tests {
         let f_d0 = t(D, I) * f_i0 + end[D];
         // remaining == 1: read the single parent char via M or D, then finish.
         let f_i1 = (t(I, M) * f_m0 + t(I, D) * f_d0) / (1.0 - t(I, I));
-        let z = start[M] * f_m0 + start[D] * f_d0 + start[I] * f_i1;
-        z
+        start[M] * f_m0 + start[D] * f_d0 + start[I] * f_i1
     }
 
     #[test]
