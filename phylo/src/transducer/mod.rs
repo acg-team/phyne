@@ -20,6 +20,7 @@
 
 use std::fmt::Display;
 
+use crate::alignment::Mapping;
 use crate::likelihood::ParamRange;
 
 mod cost;
@@ -49,8 +50,12 @@ pub trait EdgeMachine: Clone + Display {
 /// The same trait is used for the root prior and for the edge parent prior
 /// (normaliser); the two are independent, so they can be different types.
 pub trait NodePrior: Clone + Display {
-    /// Prior of a complete observed sequence, given its fragment lengths.
-    fn ln_prior(&self, fragments: &[usize], params: &[f64]) -> f64;
+    /// Prior of a complete observed sequence, given the node's mapping.
+    ///
+    /// The mapping encodes the node's presence pattern (`Some` = a character at
+    /// that alignment column); each prior decides how to summarise it, e.g. via
+    /// [`fragment_lengths`] or the sequence length.
+    fn ln_prior(&self, mapping: &Mapping, params: &[f64]) -> f64;
 
     /// Contribution of an empty sequence.
     fn base(&self, params: &[f64]) -> f64;
@@ -121,7 +126,7 @@ impl PriorCoefficients {
 pub struct ZeroPrior;
 
 impl NodePrior for ZeroPrior {
-    fn ln_prior(&self, _fragments: &[usize], _params: &[f64]) -> f64 {
+    fn ln_prior(&self, _mapping: &Mapping, _params: &[f64]) -> f64 {
         0.0
     }
 
@@ -150,6 +155,44 @@ impl Display for ZeroPrior {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "no prior")
     }
+}
+
+/// Lengths of the maximal runs of present positions in `mapping`.
+///
+/// For example `[Some(0), Some(1), None, Some(2)]` has fragments `[2, 1]`.
+pub fn fragment_lengths(mapping: &Mapping) -> Vec<usize> {
+    let mut fragments = Vec::with_capacity(mapping.len().div_ceil(2));
+    let mut run = 0usize;
+    for position in mapping {
+        if position.is_some() {
+            run += 1;
+        } else if run > 0 {
+            fragments.push(run);
+            run = 0;
+        }
+    }
+    if run > 0 {
+        fragments.push(run);
+    }
+    fragments
+}
+
+/// Builds a mapping with the given fragment lengths, e.g. `[2, 2]` becomes
+/// `[Some(0), Some(1), None, Some(0), Some(1)]`. Test-only convenience.
+#[cfg(test)]
+pub(crate) fn mapping_from_fragments(fragments: &[usize]) -> Mapping {
+    let mut mapping = Vec::with_capacity(fragments.iter().sum::<usize>() + fragments.len());
+    let mut position = 0usize;
+    for (idx, &length) in fragments.iter().enumerate() {
+        if idx > 0 {
+            mapping.push(None);
+        }
+        for _ in 0..length {
+            mapping.push(Some(position));
+            position += 1;
+        }
+    }
+    mapping
 }
 
 /// A pluggable evolutionary indel model represented as a conditionally-normalised
@@ -189,17 +232,15 @@ pub trait TransducerModel: Clone + Display {
         &ZeroPrior
     }
 
-    /// Log prior of the root sequence, expressed as a function of the lengths of
-    /// the root's fragments (the observed/fixed fragmentation of the root). The
-    /// sum of `root_fragments` is the root sequence length; an empty slice means
-    /// an empty root. The transducer is content-independent (indel-only), and
-    /// substitutions are scored separately.
-    fn ln_root_prior(&self, root_fragments: &[usize]) -> f64 {
-        self.root_prior().ln_prior(root_fragments, self.params())
+    /// Log prior of the root sequence, given the root's mapping (its observed
+    /// presence pattern; an empty mapping means an empty root). The transducer is
+    /// content-independent (indel-only), and substitutions are scored separately.
+    fn ln_root_prior(&self, root_mapping: &Mapping) -> f64 {
+        self.root_prior().ln_prior(root_mapping, self.params())
     }
 
-    /// Log-normalizer applied to each edge score given the *parent*'s fragment
-    /// lengths, so that `P(child | parent)` is properly conditioned. The edge
+    /// Log-normalizer applied to each edge score given the *parent*'s mapping,
+    /// so that `P(child | parent)` is properly conditioned. The edge
     /// score becomes `ln P(child | parent) = path_score - edge_normalizer(...)`.
     /// Defaults to no normalization.
     ///
@@ -208,9 +249,8 @@ pub trait TransducerModel: Clone + Display {
     /// every inherited Match/Delete fragment) should subtract the same factors
     /// here, since the parent sequence was already charged for them by its own
     /// prior / ancestral edge.
-    fn edge_normalizer(&self, parent_fragments: &[usize]) -> f64 {
-        self.parent_prior()
-            .ln_prior(parent_fragments, self.params())
+    fn edge_normalizer(&self, parent_mapping: &Mapping) -> f64 {
+        self.parent_prior().ln_prior(parent_mapping, self.params())
     }
 }
 
@@ -265,8 +305,8 @@ mod private_tests {
             Accum::Forward,
         );
         assert!(score.is_finite());
-        assert_eq!(model.ln_root_prior(&[]), 0.0);
-        assert_eq!(model.ln_root_prior(&[2, 2]), 0.0);
+        assert_eq!(model.ln_root_prior(&mapping_from_fragments(&[])), 0.0);
+        assert_eq!(model.ln_root_prior(&mapping_from_fragments(&[2, 2])), 0.0);
         assert_eq!(model.params(), &[1.0]);
     }
 }

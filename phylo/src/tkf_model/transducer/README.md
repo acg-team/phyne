@@ -62,8 +62,9 @@ logl = ln_root_prior(root)
 ```
 
 `TransducerModelInfo` caches, per node/edge: the built `PairMachine`, the
-compressed `PairState` columns, the post-normalisation `ln_edge`, and the root
-fragment lengths; with a validity bitset invalidated on parameter/tree changes.
+compressed `PairState` columns and the post-normalisation `ln_edge`, with a
+validity bitset invalidated on parameter/tree changes. The root prior is not
+cached: it is evaluated from the root's current mapping.
 
 ## 4. Normalisation and root priors (what we learned)
 

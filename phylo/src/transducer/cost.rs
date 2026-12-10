@@ -48,9 +48,6 @@ pub struct TransducerModelInfo {
     columns: Vec<Vec<PairState>>,
     /// Log conditional `P(child | parent)` of the edge above each node.
     ln_edge: Vec<f64>,
-    /// Lengths of the root's fragments (from the root's character runs in the
-    /// observed alignment), passed to [`TransducerModel::ln_root_prior`].
-    root_fragments: Vec<usize>,
     /// Whether the cached temporary values for a node are up to date.
     valid: FixedBitSet,
 }
@@ -62,32 +59,9 @@ impl TransducerModelInfo {
             machines: vec![None; n_nodes],
             columns: vec![Vec::new(); n_nodes],
             ln_edge: vec![0.0; n_nodes],
-            root_fragments: fragment_lengths(phylo, &phylo.tree.root),
             valid: FixedBitSet::with_capacity(n_nodes),
         }
     }
-}
-
-/// Returns the lengths of the maximal runs of characters in `node`'s sequence,
-/// i.e. its observed fragmentation.
-pub(crate) fn fragment_lengths<AA: AncestralAlignment>(
-    phylo: &PhyloInfo<AA>,
-    node: &NodeIdx,
-) -> Vec<usize> {
-    let mut fragments = Vec::with_capacity(phylo.msa.len().div_ceil(2));
-    let mut run = 0usize;
-    for site in 0..phylo.msa.len() {
-        if has_char(phylo, node, site) {
-            run += 1;
-        } else if run > 0 {
-            fragments.push(run);
-            run = 0;
-        }
-    }
-    if run > 0 {
-        fragments.push(run);
-    }
-    fragments
 }
 
 /// Computes the ln likelihood of an [ancestral alignment](`AncestralAlignment`)
@@ -144,9 +118,9 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
         let time = self.phylo.tree.node(node).blen;
         let machine = self.model.machine(time);
         let columns = pairwise_columns(&self.phylo, node, &parent);
-        let parent_fragments = fragment_lengths(&self.phylo, &parent);
+        let parent_mapping = self.phylo.msa.ancestral_map(&parent);
         let ln_edge = ln_path_score(&machine, &columns, Accum::Forward)
-            - self.model.edge_normalizer(&parent_fragments);
+            - self.model.edge_normalizer(parent_mapping);
 
         let mut info = self.info.borrow_mut();
         info.ln_edge[node_id] = ln_edge;
@@ -162,8 +136,8 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
             self.ensure_node(node);
         }
         let info = self.info.borrow();
-        let root_logl = self.model.ln_root_prior(&info.root_fragments);
-        root_logl + info.ln_edge.iter().sum::<f64>()
+        let root_mapping = self.phylo.msa.ancestral_map(&self.phylo.tree.root);
+        self.model.ln_root_prior(root_mapping) + info.ln_edge.iter().sum::<f64>()
     }
 
     /// Re-estimates the ancestral sequence at `node` by Viterbi over the

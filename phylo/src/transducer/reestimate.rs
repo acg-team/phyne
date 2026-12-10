@@ -472,23 +472,6 @@ mod private_tests {
         PhyloInfo { msa, tree }
     }
 
-    fn fragments_from_assignment(assignment: &FixedBitSet) -> Vec<usize> {
-        let mut fragments = Vec::with_capacity(assignment.len().div_ceil(2));
-        let mut run = 0usize;
-        for site in 0..assignment.len() {
-            if assignment.contains(site) {
-                run += 1;
-            } else if run > 0 {
-                fragments.push(run);
-                run = 0;
-            }
-        }
-        if run > 0 {
-            fragments.push(run);
-        }
-        fragments
-    }
-
     fn mapping_from_assignment(assignment: &FixedBitSet) -> Mapping {
         let mut mapping = Vec::with_capacity(assignment.len());
         let mut next_position = 0usize;
@@ -552,13 +535,13 @@ mod private_tests {
     ) -> f64 {
         let tree = &phylo.tree;
         let is_root = node == &tree.root;
-        let fragments = fragments_from_assignment(assignment);
+        let mapping = mapping_from_presence(assignment);
         let mut total = 0.0;
         if is_root {
-            total += model.ln_root_prior(&fragments);
+            total += model.ln_root_prior(&mapping);
         }
         let k_children = tree.children(node).len();
-        total -= (k_children as f64) * model.edge_normalizer(&fragments);
+        total -= (k_children as f64) * model.edge_normalizer(&mapping);
 
         let mut edges = Vec::with_capacity(tree.children(node).len() + usize::from(!is_root));
         if !is_root {
@@ -876,6 +859,37 @@ mod private_tests {
         let second = cost.reestimate_node(&node).unwrap();
         assert_relative_eq!(second.logl, first.logl, epsilon = 1e-9);
         assert_eq!(second.mapping, first.mapping);
+    }
+
+    /// The root prior is evaluated from the root's *current* mapping, so
+    /// re-estimating the root must not leave a stale cached prior behind.
+    #[test]
+    fn reestimating_the_root_keeps_the_cached_logl_consistent() {
+        use crate::transducer::TransducerIndelCostBuilder;
+
+        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
+        let mut cost = TransducerIndelCostBuilder::new(model.clone(), cherry_phylo()).build();
+        let before_mapping = cost
+            .phylo()
+            .msa
+            .ancestral_map(&cost.phylo().tree.root)
+            .clone();
+        let before = cost.logl();
+
+        let root = cost.phylo().tree.root;
+        let result = cost.reestimate_node(&root).unwrap();
+        assert_ne!(
+            result.mapping, before_mapping,
+            "dataset chosen for this test does not change the root"
+        );
+        let after = cost.logl();
+
+        let fresh = TransducerIndelCostBuilder::new(model, cost.phylo().clone()).build();
+        assert_relative_eq!(after, fresh.logl(), epsilon = 1e-9);
+        assert!(
+            after >= before - 1e-9,
+            "root re-estimation decreased the total logl: before = {before}, after = {after}"
+        );
     }
 
     /// Differential test on IQ-TREE AliSim datasets (see `generate.sh` in the

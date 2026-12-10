@@ -7,8 +7,9 @@
 
 use std::fmt::Display;
 
-use crate::transducer::NodePrior;
+use crate::alignment::Mapping;
 pub use crate::transducer::ZeroPrior;
+use crate::transducer::{fragment_lengths, NodePrior};
 
 fn q(params: &[f64]) -> f64 {
     params[0] / params[1]
@@ -33,7 +34,8 @@ pub(crate) fn logprob_of_seqlen(q: f64, r: f64, len: usize) -> f64 {
 pub struct FragmentAwarePrior;
 
 impl NodePrior for FragmentAwarePrior {
-    fn ln_prior(&self, fragments: &[usize], params: &[f64]) -> f64 {
+    fn ln_prior(&self, mapping: &Mapping, params: &[f64]) -> f64 {
+        let fragments = fragment_lengths(mapping);
         let base = self.base(params);
         if fragments.is_empty() {
             return base;
@@ -76,10 +78,10 @@ impl Display for FragmentAwarePrior {
 pub struct FragmentLengthPrior;
 
 impl NodePrior for FragmentLengthPrior {
-    fn ln_prior(&self, fragments: &[usize], params: &[f64]) -> f64 {
+    fn ln_prior(&self, mapping: &Mapping, params: &[f64]) -> f64 {
         let start = self.start(params);
         let step = self.step(params);
-        fragments
+        fragment_lengths(mapping)
             .iter()
             .map(|&length| start + (length as f64 - 1.0) * step)
             .sum::<f64>()
@@ -114,8 +116,8 @@ impl Display for FragmentLengthPrior {
 pub struct SeqLenPrior;
 
 impl NodePrior for SeqLenPrior {
-    fn ln_prior(&self, fragments: &[usize], params: &[f64]) -> f64 {
-        let len: usize = fragments.iter().sum();
+    fn ln_prior(&self, mapping: &Mapping, params: &[f64]) -> f64 {
+        let len = mapping.iter().filter(|position| position.is_some()).count();
         logprob_of_seqlen(q(params), r(params), len)
     }
 

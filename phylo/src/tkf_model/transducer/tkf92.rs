@@ -114,7 +114,9 @@ mod private_tests {
     use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder};
     use crate::tkf_model::tkf92::blocks_of_alignment;
     use crate::tkf_model::{TKF92FixedIndelCostBuilder, TKF92IndelCostBuilder};
-    use crate::transducer::{logsumexp, TransducerIndelCostBuilder, TransducerModel};
+    use crate::transducer::{
+        logsumexp, mapping_from_fragments, TransducerIndelCostBuilder, TransducerModel,
+    };
     use crate::tree::tree_parser::from_newick;
     use crate::tree::NodeIdx;
     use crate::{record_wo_desc as record, tree};
@@ -195,13 +197,19 @@ mod private_tests {
         let q = model.lambda() / model.mu();
         let r = model.r();
         // Empty root: immortal link spawns no fragment.
-        assert_relative_eq!(model.ln_root_prior(&[]).exp(), 1.0 - q, epsilon = 1e-12);
+        assert_relative_eq!(
+            model.ln_root_prior(&mapping_from_fragments(&[])).exp(),
+            1.0 - q,
+            epsilon = 1e-12
+        );
         // `m` single-column fragments: P = (1-q) * (q * (1-r))^m.
         for m in 1..8usize {
             let fragments = vec![1; m];
             let expected = (1.0 - q) * (q * (1.0 - r)).powi(m as i32);
             assert_relative_eq!(
-                model.ln_root_prior(&fragments).exp(),
+                model
+                    .ln_root_prior(&mapping_from_fragments(&fragments))
+                    .exp(),
                 expected,
                 epsilon = 1e-12
             );
@@ -209,7 +217,9 @@ mod private_tests {
             let one_fragment = vec![m];
             let expected_one = (1.0 - q) * q * (1.0 - r) * r.powi((m - 1) as i32);
             assert_relative_eq!(
-                model.ln_root_prior(&one_fragment).exp(),
+                model
+                    .ln_root_prior(&mapping_from_fragments(&one_fragment))
+                    .exp(),
                 expected_one,
                 epsilon = 1e-12
             );
