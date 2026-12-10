@@ -21,7 +21,7 @@ use fixedbitset::FixedBitSet;
 
 use crate::alignment::{AncestralAlignment, Mapping};
 use crate::phylo_info::PhyloInfo;
-use crate::transducer::{PairMachine, PairState, TransducerModel};
+use crate::transducer::{NodePrior, PairMachine, PairState, TransducerModel};
 use crate::tree::NodeIdx;
 use crate::{bail, Result};
 
@@ -125,8 +125,8 @@ impl NodeContext {
         let k_children = tree.children(node).len();
         let root_prior_scale = if is_root { 1.0 } else { 0.0 };
         let parent_prior_scale = -(k_children as f64);
-        let potential_base = root_prior_scale * model.root_prior_base()
-            + parent_prior_scale * model.parent_prior_base();
+        let potential_base = root_prior_scale * model.root_prior().base(model.params())
+            + parent_prior_scale * model.parent_prior().base(model.params());
 
         Ok(Self {
             edges,
@@ -239,12 +239,20 @@ fn transition<T: TransducerModel>(
         score += weight;
         new_machine_states[edge_idx] = state_idx;
     }
-    score +=
-        context.root_prior_scale * model.root_prior_increment(step.prev_root_ctx, step.v_has_char);
+    score += context.root_prior_scale
+        * model
+            .root_prior()
+            .increment(step.prev_root_ctx, step.v_has_char, model.params());
     score += context.parent_prior_scale
-        * model.parent_prior_increment(step.prev_parent_ctx, step.v_has_char);
-    let next_root_ctx = model.root_prior_next_context(step.prev_root_ctx, step.v_has_char);
-    let next_parent_ctx = model.parent_prior_next_context(step.prev_parent_ctx, step.v_has_char);
+        * model
+            .parent_prior()
+            .increment(step.prev_parent_ctx, step.v_has_char, model.params());
+    let next_root_ctx = model
+        .root_prior()
+        .next_context(step.prev_root_ctx, step.v_has_char);
+    let next_parent_ctx = model
+        .parent_prior()
+        .next_context(step.prev_parent_ctx, step.v_has_char);
     Some((
         score,
         space.encode(&new_machine_states, next_root_ctx, next_parent_ctx),
@@ -382,14 +390,14 @@ pub(crate) fn reestimate_node<T: TransducerModel, AA: AncestralAlignment>(
 ) -> Result<ReestimateResult> {
     let context = NodeContext::new(phylo, model, node)?;
     let root_bits = if context.is_root {
-        model.root_prior_context_bits()
+        model.root_prior().context_bits()
     } else {
         0
     };
     let space = StateSpace::new(
         context.n_edges(),
         root_bits,
-        model.parent_prior_context_bits(),
+        model.parent_prior().context_bits(),
     );
     let Some((logl, has_char)) = viterbi(&context, &space, model, phylo.msa.len()) else {
         bail!(

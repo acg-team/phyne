@@ -7,6 +7,7 @@
 
 use std::fmt::Display;
 
+pub use crate::transducer::ZeroPrior;
 use crate::transducer::{NodePrior, PotentialMode};
 
 fn q(params: &[f64]) -> f64 {
@@ -146,46 +147,5 @@ impl NodePrior for SeqLenPrior {
 impl Display for SeqLenPrior {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "sequence-length prior")
-    }
-}
-
-/// No prior at all (used as the edge normaliser of models that do not re-charge
-/// the parent's fragment factors).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ZeroPrior;
-
-impl NodePrior for ZeroPrior {
-    fn ln_prior(&self, _fragments: &[usize], _params: &[f64]) -> f64 {
-        0.0
-    }
-
-    fn base(&self, _params: &[f64]) -> f64 {
-        0.0
-    }
-
-    fn start(&self, _params: &[f64]) -> f64 {
-        0.0
-    }
-
-    fn step(&self, _params: &[f64]) -> f64 {
-        0.0
-    }
-
-    fn mode(&self) -> PotentialMode {
-        PotentialMode::PerFragment
-    }
-
-    fn context_bits(&self) -> usize {
-        0
-    }
-
-    fn next_context(&self, prev_context: usize, _has_char: bool) -> usize {
-        prev_context
-    }
-}
-
-impl Display for ZeroPrior {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "no prior")
     }
 }

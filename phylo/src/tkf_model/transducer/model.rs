@@ -51,29 +51,11 @@ impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TKF92Transducer<M, R, P> {
     pub fn edge_machine(&self) -> &M {
         &self.machine
     }
-
-    /// The root prior strategy.
-    pub fn root_prior(&self) -> &R {
-        &self.root_prior
-    }
-
-    /// The edge parent prior (normaliser) strategy.
-    pub fn parent_prior(&self) -> &P {
-        &self.parent_prior
-    }
 }
 
 impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TransducerModel for TKF92Transducer<M, R, P> {
     fn machine(&self, time: f64) -> PairMachine {
         self.machine.machine(time, &self.params)
-    }
-
-    fn ln_root_prior(&self, root_fragments: &[usize]) -> f64 {
-        self.root_prior.ln_prior(root_fragments, &self.params)
-    }
-
-    fn edge_normalizer(&self, parent_fragments: &[usize]) -> f64 {
-        self.parent_prior.ln_prior(parent_fragments, &self.params)
     }
 
     fn params(&self) -> &[f64] {
@@ -93,38 +75,12 @@ impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TransducerModel for TKF92Transd
         }
     }
 
-    fn root_prior_context_bits(&self) -> usize {
-        self.root_prior.context_bits()
+    fn root_prior(&self) -> &impl NodePrior {
+        &self.root_prior
     }
 
-    fn parent_prior_context_bits(&self) -> usize {
-        self.parent_prior.context_bits()
-    }
-
-    fn root_prior_next_context(&self, context: usize, has_char: bool) -> usize {
-        self.root_prior.next_context(context, has_char)
-    }
-
-    fn parent_prior_next_context(&self, context: usize, has_char: bool) -> usize {
-        self.parent_prior.next_context(context, has_char)
-    }
-
-    fn root_prior_base(&self) -> f64 {
-        self.root_prior.base(&self.params)
-    }
-
-    fn parent_prior_base(&self) -> f64 {
-        self.parent_prior.base(&self.params)
-    }
-
-    fn root_prior_increment(&self, prev_context: usize, has_char: bool) -> f64 {
-        self.root_prior
-            .increment(prev_context, has_char, &self.params)
-    }
-
-    fn parent_prior_increment(&self, prev_context: usize, has_char: bool) -> f64 {
-        self.parent_prior
-            .increment(prev_context, has_char, &self.params)
+    fn parent_prior(&self) -> &impl NodePrior {
+        &self.parent_prior
     }
 }
 

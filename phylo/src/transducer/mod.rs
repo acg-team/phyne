@@ -134,6 +134,50 @@ impl PriorCoefficients {
     }
 }
 
+/// A stateless prior that contributes nothing.
+///
+/// Used as the default root prior / edge normaliser of a [`TransducerModel`];
+/// it is also the edge parent prior of the plain TKF92 transducer, whose edge
+/// machine is already a proper `P(child | parent)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ZeroPrior;
+
+impl NodePrior for ZeroPrior {
+    fn ln_prior(&self, _fragments: &[usize], _params: &[f64]) -> f64 {
+        0.0
+    }
+
+    fn base(&self, _params: &[f64]) -> f64 {
+        0.0
+    }
+
+    fn start(&self, _params: &[f64]) -> f64 {
+        0.0
+    }
+
+    fn step(&self, _params: &[f64]) -> f64 {
+        0.0
+    }
+
+    fn mode(&self) -> PotentialMode {
+        PotentialMode::PerFragment
+    }
+
+    fn context_bits(&self) -> usize {
+        0
+    }
+
+    fn next_context(&self, prev_context: usize, _has_char: bool) -> usize {
+        prev_context
+    }
+}
+
+impl Display for ZeroPrior {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no prior")
+    }
+}
+
 /// A pluggable evolutionary indel model represented as a conditionally-normalised
 /// pair transducer (a pair HMM that reads a parent sequence and emits a child
 /// sequence).
@@ -151,13 +195,6 @@ pub trait TransducerModel: Clone + Display {
     /// machine can be cached per edge.
     fn machine(&self, time: f64) -> PairMachine;
 
-    /// Log prior of the root sequence, expressed as a function of the lengths of
-    /// the root's fragments (the observed/fixed fragmentation of the root). The
-    /// sum of `root_fragments` is the root sequence length; an empty slice means
-    /// an empty root. The transducer is content-independent (indel-only), and
-    /// substitutions are scored separately.
-    fn ln_root_prior(&self, root_fragments: &[usize]) -> f64;
-
     /// The model parameters, in the order used by the optimisers.
     fn params(&self) -> &[f64];
 
@@ -166,6 +203,26 @@ pub trait TransducerModel: Clone + Display {
 
     /// Returns the valid range for the parameter at `idx`, inclusive.
     fn param_range(&self, idx: usize) -> ParamRange;
+
+    /// Strategy generating the root-sequence prior. Defaults to [`ZeroPrior`].
+    fn root_prior(&self) -> &impl NodePrior {
+        &ZeroPrior
+    }
+
+    /// Strategy producing the edge parent prior (normaliser). Defaults to
+    /// [`ZeroPrior`], i.e. no normalisation.
+    fn parent_prior(&self) -> &impl NodePrior {
+        &ZeroPrior
+    }
+
+    /// Log prior of the root sequence, expressed as a function of the lengths of
+    /// the root's fragments (the observed/fixed fragmentation of the root). The
+    /// sum of `root_fragments` is the root sequence length; an empty slice means
+    /// an empty root. The transducer is content-independent (indel-only), and
+    /// substitutions are scored separately.
+    fn ln_root_prior(&self, root_fragments: &[usize]) -> f64 {
+        self.root_prior().ln_prior(root_fragments, self.params())
+    }
 
     /// Log-normalizer applied to each edge score given the *parent*'s fragment
     /// lengths, so that `P(child | parent)` is properly conditioned. The edge
@@ -177,48 +234,9 @@ pub trait TransducerModel: Clone + Display {
     /// every inherited Match/Delete fragment) should subtract the same factors
     /// here, since the parent sequence was already charged for them by its own
     /// prior / ancestral edge.
-    fn edge_normalizer(&self, _parent_fragments: &[usize]) -> f64 {
-        0.0
-    }
-
-    /// Number of persistent context bits of the root prior.
-    fn root_prior_context_bits(&self) -> usize {
-        0
-    }
-
-    /// Number of persistent context bits of the edge parent prior.
-    fn parent_prior_context_bits(&self) -> usize {
-        0
-    }
-
-    /// Advances the root prior's persistent context by one column.
-    fn root_prior_next_context(&self, context: usize, _has_char: bool) -> usize {
-        context
-    }
-
-    /// Advances the parent prior's persistent context by one column.
-    fn parent_prior_next_context(&self, context: usize, _has_char: bool) -> usize {
-        context
-    }
-
-    /// Base contribution of the root prior.
-    fn root_prior_base(&self) -> f64 {
-        0.0
-    }
-
-    /// Base contribution of the edge parent prior.
-    fn parent_prior_base(&self) -> f64 {
-        0.0
-    }
-
-    /// Per-column increment of the root prior.
-    fn root_prior_increment(&self, _prev_context: usize, _has_char: bool) -> f64 {
-        0.0
-    }
-
-    /// Per-column increment of the edge parent prior.
-    fn parent_prior_increment(&self, _prev_context: usize, _has_char: bool) -> f64 {
-        0.0
+    fn edge_normalizer(&self, parent_fragments: &[usize]) -> f64 {
+        self.parent_prior()
+            .ln_prior(parent_fragments, self.params())
     }
 }
 
@@ -247,10 +265,6 @@ mod private_tests {
                 |_, _| -time,
                 0.0,
             )
-        }
-
-        fn ln_root_prior(&self, _root_fragments: &[usize]) -> f64 {
-            0.0
         }
 
         fn params(&self) -> &[f64] {
