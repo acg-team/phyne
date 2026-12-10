@@ -24,13 +24,17 @@ pub static PARAM_RANGE_DUMMY: ParamRange = (0.0, 0.0);
 /// log-likelihood under a substitution model, PIP or TKF, or a parsimony score) and the optimisers that search over
 /// trees:
 /// - [TopologyOptimiser](crate::optimisers::topo_optimiser::TopologyOptimiser), together with tree moves such as NNI
-///   or SPR, defined by [MoveOptimiser](crate::optimisers::move_optimiser::MoveOptimiser), proposes modified trees and
-///   keeps those that improve [`cost`](Self::cost).
-/// - [BranchOptimiser](crate::optimisers::blen_optimiser::BranchOptimiser) iterates through all branches and proposes
-///   new branch lengths, keeping those that improve [`cost`](Self::cost).
+///   or SPR, defined by [MoveOptimiser](crate::optimisers::move_optimiser::MoveOptimiser), goes through the move
+///   locations in a random order, finds the best move at each location and applies it only if it strictly improves
+///   [`cost`](Self::cost). After each pass over the locations it also runs a
+///   [BranchOptimiser](crate::optimisers::blen_optimiser::BranchOptimiser) if
+///   [`blen_optimisation`](Self::blen_optimisation) is `true`.
+/// - [BranchOptimiser](crate::optimisers::blen_optimiser::BranchOptimiser) iterates through all branches (except the
+///   root), optimises each branch length on its own with Brent's method, and keeps the new length only if it strictly
+///   improves [`cost`](Self::cost).
 ///
 /// An optimiser typically clones the implementor, calls [`update_tree`](Self::update_tree) with a candidate tree,
-/// reads [`cost`](Self::cost), and keeps the candidate only if it is better.
+/// reads [`cost`](Self::cost), and keeps the candidate only if it is strictly better.
 /// Implementors usually cache per-node intermediate results and recompute only the nodes that the new tree marks as
 /// dirty.
 ///
@@ -62,9 +66,12 @@ pub trait TreeSearchCost {
 
     /// Returns whether branch lengths are meaningful for this cost and should be optimised.
     ///
-    /// When `true` (the default), the topology optimisers re-optimise the branch length at the moved location after
-    /// each tree move, and run a full branch length optimisation after every pass over the tree. Costs that do not
-    /// depend on branch lengths, such as the Dollo parsimony score, should return `false` to skip unnecessary work.
+    /// When `true` (the default), the topology optimisers try to re-optimise a single branch length for a proposed
+    /// tree move (the branch above the NNI node or the regrafted node for SPR), but only if the move alone did not
+    /// improve the cost. They also run a full [BranchOptimiser](crate::optimisers::blen_optimiser::BranchOptimiser)
+    /// after every pass over the tree, and keep its result only if it improves the cost. Costs that do not depend on
+    /// branch lengths, such as the Dollo parsimony score, should return `false` to skip unnecessary work.
+    /// [BranchOptimiser](crate::optimisers::blen_optimiser::BranchOptimiser) itself does not check this flag.
     fn blen_optimisation(&self) -> bool {
         true
     }
