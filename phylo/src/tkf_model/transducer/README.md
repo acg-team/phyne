@@ -29,19 +29,19 @@ per-edge TKF2 pair-HMMs and normalises by parent equilibrium lengths (see §4).
 BAli-Phy's actual indel models are affine (`rs05`, `rs07`), not TKF92; its legacy
 `TKF2` class has a stubbed-out `lengthp`.
 
-## 2. The edge transducer (`PairMachine`)
+## 2. The edge transducer (`EdgeMachine`)
 
 A branch is a conditionally-normalised pair HMM over a small state set:
 
 - `PairState::{Match, Insert, Delete}` — both emit / child-only / parent-only.
-- `PairMachine { class, ln_start, ln_trans, ln_end, ln_start_to_end }`
+- `EdgeMachine { class, ln_start, ln_trans, ln_end, ln_start_to_end }`
   (dense, log-space, no silent states).
 - Scoring a *fixed* pairwise alignment is the generic DP
   `ln_path_score(machine, columns, Accum::{Forward, Viterbi})`:
   - `Forward` = marginal log-prob over hidden paths (`logsumexp`);
   - `Viterbi` = best hidden path (`max`).
 
-Two TKF92 constructions live here:
+Two TKF92 [`PairMachine`] strategies live here:
 
 - `MyTKFTransducer` = `TKF92Transducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>`
   (`tkf92.rs`): direct per-site machine. Fragment factor `r`
@@ -61,7 +61,7 @@ logl = ln_root_prior(root)
      + Σ_edges [ ln_path_score(edge_machine, columns) − edge_normalizer(parent) ]
 ```
 
-`TransducerModelInfo` caches, per node/edge, the built `PairMachine` and the
+`TransducerModelInfo` caches, per node/edge, the built `EdgeMachine` and the
 post-normalisation `ln_edge`, under two validity sets: a machine depends only on
 the parameters and the branch length, so it survives sequence re-estimation,
 while `ln_edge` also depends on the MSA (edge columns and the parent's mapping).
@@ -141,7 +141,7 @@ pub struct Machine {
 ```
 
 - **Edge**: `n_tapes = 2` (`tape 0 = parent`, `tape 1 = child`;
-  Match=`0b11`, Insert=`0b10`, Delete=`0b01`). Current `PairMachine` is this
+  Match=`0b11`, Insert=`0b10`, Delete=`0b01`). The current `EdgeMachine` is this
   for two tapes.
 - **Root prior**: `n_tapes = 1` (emit / not) — a single-sequence automaton that
   generates the root; its forward score on an observed pattern gives the scalar
@@ -300,15 +300,17 @@ added. Mealy machines (emissions on transitions) can be converted to Moore.
   `ln_n0`, `ln_i1`, `eta`, `u`, `ln1mexp`), shared by the integrated likelihood
   and by the transducer edge machines (visible as `pub(super)` inside
   `tkf_model`).
-- `transducer/tkf92.rs` / `transducer/tkf92_alifritz.rs`: the two TKF92 edge
-  machines, each an [`EdgeMachine`](crate::transducer::EdgeMachine).
+- `transducer/tkf92.rs` / `transducer/tkf92_alifritz.rs`: the two TKF92
+  [`PairMachine`](crate::transducer::PairMachine) strategies (`InsertOnlyMachine`,
+  `AlifritzMachine`), each building an
+  [`EdgeMachine`](crate::transducer::EdgeMachine).
 - `transducer/priors.rs`: `FragmentAwarePrior`, `FragmentLengthPrior`,
   `SeqLenPrior`, `ZeroPrior`, all returning `(base, start, step)` and reused by
   every composition (root prior and edge normaliser are the same trait).
 
 ## 9. Open questions / decisions
 
-1. Unify `PairMachine` + `SequenceMachine` into one `Machine` type, or keep two
+1. Unify `EdgeMachine` + `SequenceMachine` into one `Machine` type, or keep two
    concrete types behind a shared trait?
 2. Norm as a `reweight` (0/1-step history; simple) vs. a product composition
    with an event automaton (arbitrary history; larger state)?

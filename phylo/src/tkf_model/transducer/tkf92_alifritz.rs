@@ -29,14 +29,14 @@ const SILENT_5: usize = 5;
 const WAIT: usize = 6;
 const N_INITIAL_STATES: usize = 7;
 
-/// Edge machine built with BAli-Phy's TKF91 transducer construction
+/// Pair-machine strategy built with BAli-Phy's TKF91 transducer construction
 /// (`get_TKF1_Transducer`), silent-state elimination and `fragmentize` (an `r`
 /// self-loop on every emitting state).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AlifritzMachine;
 
-impl EdgeMachine for AlifritzMachine {
-    fn machine(&self, time: f64, params: &[f64]) -> PairMachine {
+impl PairMachine for AlifritzMachine {
+    fn for_edge(&self, time: f64, params: &[f64]) -> EdgeMachine {
         machine(time, params[0], params[1], params[2])
     }
 }
@@ -49,8 +49,8 @@ impl Display for AlifritzMachine {
 
 /// Builds the conditional TKF92 residue-level transducer (via BAli-Phy's
 /// silent-state + `fragmentize` construction) for a branch of length `time`, as
-/// a [`PairMachine`] with states Match/Insert/Delete.
-fn machine(time: f64, lambda: f64, mu: f64, r: f64) -> PairMachine {
+/// an [`EdgeMachine`] with states Match/Insert/Delete.
+fn machine(time: f64, lambda: f64, mu: f64, r: f64) -> EdgeMachine {
     let survival = (-mu * time).exp();
     let b = (1.0 - ((lambda - mu) * time).exp()) / (mu - lambda * ((lambda - mu) * time).exp());
     let mut q = vec![vec![0.0; N_INITIAL_STATES]; N_INITIAL_STATES];
@@ -94,14 +94,14 @@ fn machine(time: f64, lambda: f64, mu: f64, r: f64) -> PairMachine {
         }
     }
 
-    // Convert to a PairMachine. Machine indices: 0=Match, 1=Insert, 2=Delete;
+    // Convert to an EdgeMachine. Machine indices: 0=Match, 1=Insert, 2=Delete;
     // TKF state indices in the reduced matrix: M=1, D=2, I=3.
     let to_tkf = [MATCH, INSERT, DELETE];
     let class = vec![PairState::Match, PairState::Insert, PairState::Delete];
     let ln_start = to_tkf.map(|s| reduced[S][s].ln());
     let ln_end = to_tkf.map(|s| reduced[s][E].ln());
     let ln_start_to_end = reduced[S][E].ln();
-    PairMachine::from_fn(
+    EdgeMachine::from_fn(
         class,
         ln_start.to_vec(),
         ln_end.to_vec(),
@@ -151,7 +151,7 @@ mod private_tests {
             FragmentLengthPrior,
             &[1.0, 1.1, 0.5],
         );
-        let machine = model.machine(1.0);
+        let machine = model.edge_machine(1.0);
         assert_eq!(machine.n_states(), 3);
         assert_eq!(machine.class(0), PairState::Match);
         assert_eq!(machine.class(1), PairState::Insert);
@@ -166,7 +166,7 @@ mod private_tests {
             FragmentLengthPrior,
             &[1.0, 1.1, 0.5],
         );
-        let machine = model.machine(0.7);
+        let machine = model.edge_machine(0.7);
         for src in 0..machine.n_states() {
             assert!(machine.ln_start(src).is_finite());
             assert!(machine.ln_end(src).is_finite());
@@ -188,7 +188,7 @@ mod private_tests {
         let (lambda, mu, r) = (model.lambda(), model.mu(), model.r());
         let u = (-mu * time).exp();
         let b = (1.0 - ((lambda - mu) * time).exp()) / (mu - lambda * ((lambda - mu) * time).exp());
-        let machine = model.machine(time);
+        let machine = model.edge_machine(time);
         // start -> Match = (1 - lambda b) u  (homolog survival).
         assert_relative_eq!(
             machine.ln_start(0),
@@ -393,7 +393,7 @@ mod private_tests {
     /// `Z(parent) = sum over *all* child strings of W(parent -> child)`, i.e. the
     /// normalizing constant of the (unnormalised) transducer for a parent of
     /// length one. Computed by DP over `(state, remaining input)`.
-    fn normalizer_z_for_length_one_parent(machine: &PairMachine) -> f64 {
+    fn normalizer_z_for_length_one_parent(machine: &EdgeMachine) -> f64 {
         let t = |s: usize, d: usize| machine.ln_trans(s, d).exp();
         let end = [
             machine.ln_end(0).exp(),
@@ -431,7 +431,7 @@ mod private_tests {
             FragmentLengthPrior,
             &[1.0, 1.1, 0.5],
         );
-        let machine = model.machine(1.0);
+        let machine = model.edge_machine(1.0);
         let ln_z = normalizer_z_for_length_one_parent(&machine).ln();
         // Observed single-column homolog edge (parent char aligned to child char).
         let ln_w_edge = machine.ln_start(0) + machine.ln_end(0);

@@ -1,6 +1,6 @@
 //! Generic dynamic programming over the columns of a pairwise alignment.
 
-use crate::transducer::machine::{PairMachine, PairState};
+use crate::transducer::machine::{EdgeMachine, PairState};
 
 /// How to accumulate over the hidden state paths of a transducer.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -39,7 +39,7 @@ fn combine(accum: Accum, a: f64, b: f64) -> f64 {
 /// For [`Accum::Forward`] this is the marginal log-probability over all hidden
 /// state paths that emit exactly these columns; for [`Accum::Viterbi`] it is the
 /// log score of the single best such path.
-pub fn ln_path_score(machine: &PairMachine, columns: &[PairState], accum: Accum) -> f64 {
+pub fn ln_path_score(machine: &EdgeMachine, columns: &[PairState], accum: Accum) -> f64 {
     if columns.is_empty() {
         return machine.ln_start_to_end();
     }
@@ -85,9 +85,9 @@ mod private_tests {
     use super::*;
 
     /// Reference implementation that explicitly enumerates all hidden state paths.
-    fn brute_force(machine: &PairMachine, columns: &[PairState], accum: Accum) -> f64 {
+    fn brute_force(machine: &EdgeMachine, columns: &[PairState], accum: Accum) -> f64 {
         fn recurse(
-            machine: &PairMachine,
+            machine: &EdgeMachine,
             columns: &[PairState],
             idx: usize,
             previous: Option<usize>,
@@ -122,12 +122,12 @@ mod private_tests {
         recurse(machine, columns, 0, None, accum)
     }
 
-    fn test_machine() -> PairMachine {
+    fn test_machine() -> EdgeMachine {
         let class = vec![PairState::Match, PairState::Insert, PairState::Delete];
         let ln_start = vec![0.8f64.ln(), 0.1f64.ln(), 0.1f64.ln()];
         let ln_end = vec![0.9f64.ln(), 0.05f64.ln(), 0.05f64.ln()];
         let transitions: [[f64; 3]; 3] = [[0.7, 0.2, 0.1], [0.5, 0.4, 0.1], [0.6, 0.3, 0.1]];
-        PairMachine::from_fn(
+        EdgeMachine::from_fn(
             class,
             ln_start,
             ln_end,
@@ -201,7 +201,7 @@ mod private_tests {
         // should give the same score for Forward and Viterbi.
         let class = vec![PairState::Match];
         let machine =
-            PairMachine::from_fn(class, vec![(-1.0f64)], vec![(-2.0f64)], |_, _| -0.5, 0.0);
+            EdgeMachine::from_fn(class, vec![(-1.0f64)], vec![(-2.0f64)], |_, _| -0.5, 0.0);
         let columns = vec![PairState::Match; 4];
         let expected = -1.0 + (-0.5) * 3.0 - 2.0;
         assert_relative_eq!(ln_path_score(&machine, &columns, Accum::Forward), expected);

@@ -10,7 +10,7 @@
 //!
 //! (`Z(parent)` of the parent edge is constant while `v` changes and is
 //! dropped.) The DP is a Viterbi pass over the alignment columns whose state is
-//! one pair-machine state per incident edge, plus `v`'s gap/presence bit and a
+//! one edge-machine state per incident edge, plus `v`'s gap/presence bit and a
 //! "has emitted any character yet" bit used by sequence-length potentials.
 //!
 //! Dollo's principle is enforced locally: `v` may not be a gap in a column in
@@ -21,7 +21,7 @@ use fixedbitset::FixedBitSet;
 
 use crate::alignment::{AncestralAlignment, Mapping};
 use crate::phylo_info::PhyloInfo;
-use crate::transducer::{NodePrior, PairMachine, PairState, TransducerModel};
+use crate::transducer::{EdgeMachine, NodePrior, PairState, TransducerModel};
 use crate::tree::NodeIdx;
 use crate::{bail, Result};
 
@@ -46,7 +46,7 @@ struct IncidentEdge {
     /// `true` when `v` is the parent side of the edge (a child edge), `false`
     /// when `v` is the child side (the edge to `v`'s parent).
     v_is_parent: bool,
-    machine: PairMachine,
+    machine: EdgeMachine,
 }
 
 /// Everything about the local neighbourhood of the node being re-estimated that
@@ -87,14 +87,14 @@ impl NodeContext {
             edges.push(IncidentEdge {
                 neighbor: parent,
                 v_is_parent: false,
-                machine: model.machine(tree.node(node).blen),
+                machine: model.edge_machine(tree.node(node).blen),
             });
         }
         for child in tree.children(node) {
             edges.push(IncidentEdge {
                 neighbor: *child,
                 v_is_parent: true,
-                machine: model.machine(tree.node(child).blen),
+                machine: model.edge_machine(tree.node(child).blen),
             });
         }
         if edges.is_empty() {
@@ -144,7 +144,7 @@ impl NodeContext {
     }
 }
 
-/// Encoding of the DP state: one pair-machine state per incident edge and the
+/// Encoding of the DP state: one edge-machine state per incident edge and the
 /// persistent contexts of the root and parent priors.
 struct StateSpace {
     n_edges: usize,
@@ -552,7 +552,7 @@ mod private_tests {
         }
 
         for (parent, child, blen) in edges {
-            let machine = model.machine(blen);
+            let machine = model.edge_machine(blen);
             let mut columns = Vec::with_capacity(assignment.len());
             for site in 0..assignment.len() {
                 let has_char = assignment.contains(site);

@@ -19,14 +19,14 @@ use super::{FragmentAwarePrior, TKF92Transducer, ZeroPrior};
 use crate::tkf_model::tkf_indel::{eta, ln_beta, ln_h1, ln_i1, ln_n0};
 use crate::transducer::{EdgeMachine, PairMachine, PairState};
 
-/// Edge machine of the plain TKF92 transducer: the geometric fragment factor
-/// `r` is carried only by insertions. Inherited fragments already got their
-/// length factor from the root prior / the edge where they were inserted.
+/// Pair-machine strategy of the plain TKF92 transducer: the geometric fragment
+/// factor `r` is carried only by insertions. Inherited fragments already got
+/// their length factor from the root prior / the edge where they were inserted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InsertOnlyMachine;
 
-impl EdgeMachine for InsertOnlyMachine {
-    fn machine(&self, time: f64, params: &[f64]) -> PairMachine {
+impl PairMachine for InsertOnlyMachine {
+    fn for_edge(&self, time: f64, params: &[f64]) -> EdgeMachine {
         let lambda = params[0];
         let mu = params[1];
         let r = params[2];
@@ -59,7 +59,7 @@ impl EdgeMachine for InsertOnlyMachine {
         let ln_end = vec![0.0; 3];
         let ln_start_to_end = ln_immortal_link;
 
-        PairMachine::from_fn(
+        EdgeMachine::from_fn(
             class,
             ln_start,
             ln_end,
@@ -88,8 +88,8 @@ impl Display for InsertOnlyMachine {
     }
 }
 
-/// Plain TKF92 transducer: insertion-only edge machine, fragment-aware root
-/// prior, and no edge parent prior.
+/// Plain TKF92 transducer: insertion-only pair-machine strategy, fragment-aware
+/// root prior, and no edge parent prior.
 pub type MyTKFTransducer = TKF92Transducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>;
 
 impl MyTKFTransducer {
@@ -124,7 +124,7 @@ mod private_tests {
     #[test]
     fn machine_has_three_emitting_states() {
         let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
-        let machine = model.machine(1.0);
+        let machine = model.edge_machine(1.0);
         assert_eq!(machine.n_states(), 3);
         assert_eq!(machine.class(0), PairState::Match);
         assert_eq!(machine.class(1), PairState::Insert);
@@ -134,7 +134,7 @@ mod private_tests {
     #[test]
     fn machine_weights_are_finite() {
         let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
-        let machine = model.machine(0.3);
+        let machine = model.edge_machine(0.3);
         for src in 0..machine.n_states() {
             assert!(machine.ln_start(src).is_finite());
             assert!(machine.ln_end(src).is_finite());
@@ -148,7 +148,7 @@ mod private_tests {
     fn insert_after_delete_includes_eta() {
         let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let time = 0.7;
-        let machine = model.machine(time);
+        let machine = model.edge_machine(time);
         let ln_beta = ln_beta(model.lambda(), model.mu(), time);
         let ln_eta = eta(model.lambda(), model.mu(), ln_beta, time);
         // D -> I should differ from the baseline other-state transition by eta.
@@ -163,7 +163,7 @@ mod private_tests {
     fn immortal_link_term_is_applied() {
         let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let time = 0.7;
-        let machine = model.machine(time);
+        let machine = model.edge_machine(time);
         let ln_beta = ln_beta(model.lambda(), model.mu(), time);
         let ln_immortal = ln_i1(model.lambda(), ln_beta);
         assert!(ln_immortal < 0.0);

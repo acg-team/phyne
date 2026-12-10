@@ -23,7 +23,7 @@ use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::FreqVector;
 use crate::transducer::{
-    ln_path_score, Accum, PairMachine, PairState, ReestimateResult, TransducerModel,
+    ln_path_score, Accum, EdgeMachine, PairState, ReestimateResult, TransducerModel,
 };
 use crate::tree::NodeIdx;
 use crate::tree::NodeIdx::{Internal, Leaf};
@@ -45,9 +45,9 @@ lazy_static! {
 ///   mapping), so sequence changes invalidate it.
 #[derive(Clone, Debug)]
 pub struct TransducerModelInfo {
-    /// The transducer built for the edge above each node (cached because e.g.
-    /// finite-state continuous-time models may need ODE integration).
-    machines: Vec<Option<PairMachine>>,
+    /// The edge machine built for the branch above each node (cached because
+    /// e.g. finite-state continuous-time models may need ODE integration).
+    machines: Vec<Option<EdgeMachine>>,
     /// Whether the cached machine for a node is current (params + branch length).
     machines_valid: FixedBitSet,
     /// Log conditional `P(child | parent)` of the edge above each node.
@@ -105,7 +105,7 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
         &self.model
     }
 
-    fn ensure_node(&self, node: &NodeIdx) {
+    fn set_node(&self, node: &NodeIdx) {
         let node_id = usize::from(node);
         if self.info.borrow().valid[node_id] {
             return;
@@ -124,7 +124,7 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
 
         let mut info = self.info.borrow_mut();
         if !info.machines_valid[node_id] {
-            info.machines[node_id] = Some(self.model.machine(self.phylo.tree.node(node).blen));
+            info.machines[node_id] = Some(self.model.edge_machine(self.phylo.tree.node(node).blen));
             info.machines_valid.set(node_id, true);
         }
         let ln_edge = {
@@ -142,7 +142,7 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
     /// conditional, recomputing any invalidated temporary values.
     pub fn logl(&self) -> f64 {
         for node in self.phylo.tree.postorder() {
-            self.ensure_node(node);
+            self.set_node(node);
         }
         let info = self.info.borrow();
         let root_mapping = self.phylo.msa.ancestral_map(&self.phylo.tree.root);

@@ -9,7 +9,7 @@
 //! ```
 //!
 //! Each edge conditional `P(child | parent, t)` is the score of a
-//! [pair transducer](PairMachine) built by a [`TransducerModel`] for the branch
+//! [edge machine](EdgeMachine) built by a [`TransducerModel`] for the branch
 //! length `t` and evaluated column by column with [`ln_path_score`].
 //!
 //! Models implement [`TransducerModel`] and live in submodules, e.g. the TKF
@@ -28,7 +28,7 @@ pub use cost::*;
 mod dp;
 pub use dp::{ln_path_score, logsumexp, Accum};
 mod machine;
-pub use machine::{PairMachine, PairState};
+pub use machine::{EdgeMachine, PairState};
 
 mod reestimate;
 pub use reestimate::ReestimateResult;
@@ -37,10 +37,14 @@ pub use reestimate::ReestimateResult;
 /// rest of the TKF models in [`crate::tkf_model::transducer`].
 pub use crate::tkf_model::transducer as tkf;
 
-/// Strategy that builds the pair transducer for one edge of a given length.
-pub trait EdgeMachine: Clone + Display {
-    /// Builds the conditional [`PairMachine`] for a branch of length `time`.
-    fn machine(&self, time: f64, params: &[f64]) -> PairMachine;
+/// Strategy that builds the [`EdgeMachine`] for a branch of a given length.
+///
+/// Implementors describe a family of pair transducers and hold only model-level
+/// configuration; the built [`EdgeMachine`] holds the weights of one concrete
+/// branch.
+pub trait PairMachine: Clone + Display {
+    /// Builds the conditional [`EdgeMachine`] for a branch of length `time`.
+    fn for_edge(&self, time: f64, params: &[f64]) -> EdgeMachine;
 }
 
 /// A prior (or normaliser) over a node's sequence, expressed as a linear
@@ -199,18 +203,18 @@ pub(crate) fn mapping_from_fragments(fragments: &[usize]) -> Mapping {
 /// pair transducer (a pair HMM that reads a parent sequence and emits a child
 /// sequence).
 ///
-/// Implementors only need to describe the model: how to build the transducer for
-/// a given branch length, the root-sequence prior, and the model parameters for
-/// optimisation. Scoring of a pairwise alignment is done generically by
+/// Implementors only need to describe the model: how to build the edge machine
+/// for a given branch length, the root-sequence prior, and the model parameters
+/// for optimisation. Scoring of a pairwise alignment is done generically by
 /// [`ln_path_score`].
 pub trait TransducerModel: Clone + Display {
-    /// Builds the pair transducer for a branch of the given length.
+    /// Builds the edge machine for a branch of the given length.
     ///
-    /// The returned [`PairMachine`] is conditionally normalised, i.e. it models
+    /// The returned [`EdgeMachine`] is conditionally normalised, i.e. it models
     /// `P(child | parent)`. This is where a model may need to do real work (for
     /// example numerically integrating transition-probability ODEs); the resulting
     /// machine can be cached per edge.
-    fn machine(&self, time: f64) -> PairMachine;
+    fn edge_machine(&self, time: f64) -> EdgeMachine;
 
     /// The model parameters, in the order used by the optimisers.
     fn params(&self) -> &[f64];
@@ -271,8 +275,8 @@ mod private_tests {
     }
 
     impl TransducerModel for Dummy {
-        fn machine(&self, time: f64) -> PairMachine {
-            PairMachine::from_fn(
+        fn edge_machine(&self, time: f64) -> EdgeMachine {
+            EdgeMachine::from_fn(
                 vec![PairState::Match, PairState::Insert, PairState::Delete],
                 vec![0.0; 3],
                 vec![0.0; 3],
@@ -297,7 +301,7 @@ mod private_tests {
     #[test]
     fn trait_is_implementable_and_usable() {
         let model = Dummy { params: vec![1.0] };
-        let machine = model.machine(0.5);
+        let machine = model.edge_machine(0.5);
         assert_eq!(machine.n_states(), 3);
         let score = ln_path_score(
             &machine,

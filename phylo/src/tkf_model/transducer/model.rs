@@ -1,5 +1,5 @@
-//! Composed TKF92 transducer model: an edge machine, a root prior and an edge
-//! parent prior (normaliser), each an independent strategy.
+//! Composed TKF92 transducer model: a pair-machine strategy, a root prior and an
+//! edge parent prior (normaliser), each an independent strategy.
 
 use std::fmt::Display;
 
@@ -10,14 +10,14 @@ use crate::transducer::{EdgeMachine, NodePrior, PairMachine, TransducerModel};
 
 /// TKF92 model composed from three independent strategies.
 #[derive(Clone)]
-pub struct TKF92Transducer<M: EdgeMachine, R: NodePrior, P: NodePrior> {
+pub struct TKF92Transducer<M: PairMachine, R: NodePrior, P: NodePrior> {
     machine: M,
     root_prior: R,
     parent_prior: P,
     params: Vec<f64>,
 }
 
-impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TKF92Transducer<M, R, P> {
+impl<M: PairMachine, R: NodePrior, P: NodePrior> TKF92Transducer<M, R, P> {
     /// Composes the three strategies and validates the parameters.
     pub fn compose(machine: M, root_prior: R, parent_prior: P, params: &[f64]) -> Self {
         let mut params = params.to_vec();
@@ -46,16 +46,11 @@ impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TKF92Transducer<M, R, P> {
     pub fn r(&self) -> f64 {
         self.params[2]
     }
-
-    /// The edge machine strategy.
-    pub fn edge_machine(&self) -> &M {
-        &self.machine
-    }
 }
 
-impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TransducerModel for TKF92Transducer<M, R, P> {
-    fn machine(&self, time: f64) -> PairMachine {
-        self.machine.machine(time, &self.params)
+impl<M: PairMachine, R: NodePrior, P: NodePrior> TransducerModel for TKF92Transducer<M, R, P> {
+    fn edge_machine(&self, time: f64) -> EdgeMachine {
+        self.machine.for_edge(time, &self.params)
     }
 
     fn params(&self) -> &[f64] {
@@ -84,7 +79,7 @@ impl<M: EdgeMachine, R: NodePrior, P: NodePrior> TransducerModel for TKF92Transd
     }
 }
 
-impl<M: EdgeMachine, R: NodePrior, P: NodePrior> Display for TKF92Transducer<M, R, P> {
+impl<M: PairMachine, R: NodePrior, P: NodePrior> Display for TKF92Transducer<M, R, P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,

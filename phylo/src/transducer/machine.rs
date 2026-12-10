@@ -1,6 +1,6 @@
 //! Core types for finite pair transducers used in evolutionary indel models.
 //!
-//! A [`PairMachine`] is a conditionally-normalised pair HMM (a transducer) that
+//! An [`EdgeMachine`] is a conditionally-normalised pair HMM (a transducer) that
 //! reads a parent sequence and emits a child sequence. It is built for a fixed
 //! branch length by a [`TransducerModel`](crate::transducer::TransducerModel) and
 //! then scored column by column by
@@ -32,15 +32,15 @@ impl PairState {
     }
 }
 
-/// A concrete, time-parameterised pair transducer.
+/// A concrete, time-parameterised pair transducer for one edge.
 ///
 /// Holds the log-space start, transition and end weights over a finite set of
 /// emitting states. All weights are natural logarithms; [`f64::NEG_INFINITY`]
 /// denotes a forbidden transition. The transition matrix is stored row-major and
 /// is indexed by state indices, where the emission class of a state is given by
-/// [`PairMachine::class`].
+/// [`EdgeMachine::class`].
 #[derive(Clone, Debug, PartialEq)]
-pub struct PairMachine {
+pub struct EdgeMachine {
     class: Vec<PairState>,
     /// `ln_start[state]` = log weight of emitting the first column in `state`.
     ln_start: Vec<f64>,
@@ -52,7 +52,7 @@ pub struct PairMachine {
     ln_start_to_end: f64,
 }
 
-impl PairMachine {
+impl EdgeMachine {
     /// Creates a machine from its parts.
     ///
     /// # Panics
@@ -74,7 +74,7 @@ impl PairMachine {
             n * n,
             "ln_trans must be a dense n_states x n_states matrix"
         );
-        PairMachine {
+        EdgeMachine {
             class,
             ln_start,
             ln_trans,
@@ -161,7 +161,7 @@ mod private_tests {
         let class = vec![PairState::Match, PairState::Insert, PairState::Delete];
         let ln_start = vec![-1.0, -2.0, -3.0];
         let ln_end = vec![-0.5, -0.6, -0.7];
-        let by_fn = PairMachine::from_fn(
+        let by_fn = EdgeMachine::from_fn(
             class.clone(),
             ln_start.clone(),
             ln_end.clone(),
@@ -169,14 +169,14 @@ mod private_tests {
             -9.0,
         );
         let matrix = vec![0.0, -1.0, -2.0, -3.0, -4.0, -5.0, -6.0, -7.0, -8.0];
-        let by_new = PairMachine::new(class, ln_start, matrix, ln_end, -9.0);
+        let by_new = EdgeMachine::new(class, ln_start, matrix, ln_end, -9.0);
         assert_eq!(by_fn, by_new);
     }
 
     #[test]
     #[should_panic]
     fn pair_machine_rejects_bad_dimensions() {
-        PairMachine::new(
+        EdgeMachine::new(
             vec![PairState::Match],
             vec![0.0, 0.0],
             vec![0.0],
