@@ -15,7 +15,7 @@
 
 use std::fmt::Display;
 
-use super::{FragmentAwarePrior, TKF92Model, ZeroPrior};
+use super::{FragmentAwarePrior, TKF92Transducer, ZeroPrior};
 use crate::transducer::{EdgeMachine, PairMachine, PairState};
 
 /// For the function [`u`]: only for shorter times than this we use the Taylor approximation.
@@ -94,13 +94,13 @@ impl Display for InsertOnlyMachine {
 
 /// Plain TKF92 transducer: insertion-only edge machine, fragment-aware root
 /// prior, and no edge parent prior.
-pub type TKF92Transducer = TKF92Model<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>;
+pub type MyTKFTransducer = TKF92Transducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>;
 
-impl TKF92Model<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior> {
+impl TKF92Transducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior> {
     /// Creates the plain TKF92 transducer from `[lambda, mu, r]`. Invalid
     /// parameters are replaced by defaults.
     pub fn new(params: &[f64]) -> Self {
-        TKF92Model::compose(InsertOnlyMachine, FragmentAwarePrior, ZeroPrior, params)
+        TKF92Transducer::compose(InsertOnlyMachine, FragmentAwarePrior, ZeroPrior, params)
     }
 }
 
@@ -189,7 +189,7 @@ mod private_tests {
 
     #[test]
     fn machine_has_three_emitting_states() {
-        let model = TKF92Transducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let machine = model.machine(1.0);
         assert_eq!(machine.n_states(), 3);
         assert_eq!(machine.class(0), PairState::Match);
@@ -199,7 +199,7 @@ mod private_tests {
 
     #[test]
     fn machine_weights_are_finite() {
-        let model = TKF92Transducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let machine = model.machine(0.3);
         for src in 0..machine.n_states() {
             assert!(machine.ln_start(src).is_finite());
@@ -212,7 +212,7 @@ mod private_tests {
 
     #[test]
     fn insert_after_delete_includes_eta() {
-        let model = TKF92Transducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let time = 0.7;
         let machine = model.machine(time);
         let ln_beta = ln_beta(model.lambda(), model.mu(), time);
@@ -227,7 +227,7 @@ mod private_tests {
 
     #[test]
     fn immortal_link_term_is_applied() {
-        let model = TKF92Transducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let time = 0.7;
         let machine = model.machine(time);
         let ln_beta = ln_beta(model.lambda(), model.mu(), time);
@@ -259,7 +259,7 @@ mod private_tests {
 
     #[test]
     fn root_prior_is_fragment_aware() {
-        let model = TKF92Transducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let q = model.lambda() / model.mu();
         let r = model.r();
         // Empty root: immortal link spawns no fragment.
@@ -289,7 +289,7 @@ mod private_tests {
         // Pure cancellation check of the marginal identity used to derive the
         // equilibrium root length distribution:
         //   sum_n (1-q) q^n C(m-1,n-1)(1-r)^n r^{m-n} = q p (1-p)^(m-1).
-        let model = TKF92Transducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let q = model.lambda() / model.mu();
         let r = model.r();
         let p = (1.0 - q) * (1.0 - r);
@@ -321,7 +321,7 @@ mod private_tests {
             .build()
             .unwrap();
         let variable =
-            TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
+            TransducerIndelCostBuilder::new(MyTKFTransducer::new(&params), phylo).build();
         ModelSearchCost::cost(&normal) - variable.logl()
     }
 
@@ -366,7 +366,7 @@ mod private_tests {
             .build()
             .unwrap();
         let variable =
-            TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo).build();
+            TransducerIndelCostBuilder::new(MyTKFTransducer::new(&params), phylo).build();
         ModelSearchCost::cost(&normal) - variable.logl()
     }
 
@@ -564,7 +564,7 @@ mod private_tests {
         let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
         let phylo = PhyloInfo { msa, tree };
         let transducer =
-            TransducerIndelCostBuilder::new(TKF92Transducer::new(&params), phylo.clone()).build();
+            TransducerIndelCostBuilder::new(MyTKFTransducer::new(&params), phylo.clone()).build();
         let predicted = predicted_transducer_logl(&phylo, &params);
         println!(
             "{newick}: transducer = {}, predicted = {}",
@@ -638,7 +638,7 @@ mod private_tests {
     /// Asserts that the per-edge fixed-fragmentation reconstruction matches the
     /// transducer for one phylo, and returns the absolute difference.
     fn check_phylo_against_fixed_fragmentation_sum(phylo: &PhyloInfo<MASA>, params: &[f64]) -> f64 {
-        let actual = TransducerIndelCostBuilder::new(TKF92Transducer::new(params), phylo.clone())
+        let actual = TransducerIndelCostBuilder::new(MyTKFTransducer::new(params), phylo.clone())
             .build()
             .logl();
         let predicted = predicted_transducer_logl(phylo, params);
