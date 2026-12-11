@@ -77,7 +77,7 @@ pub enum SubstitutionModelError {
     #[error("{name}: expects equal frequencies")]
     UnequalFrequencies { name: String },
 
-    #[error("{name}: degenerate frequencies provided: at least 2 frequencies must be non-zero")]
+    #[error("{name}: degenerate frequencies provided: all frequencies must be non-zero")]
     DegenerateFrequencies { name: String },
 
     #[error("{name}: expected {expected} parameter values, got {actual}")]
