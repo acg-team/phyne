@@ -40,8 +40,7 @@ MSRV detected using [`cargo-msrv`]( https://github.com/foresterre/cargo-msrv ).
 <!-- WARNING: If you change the code below, please also update the test "phyne/tests/topology_optimiser.rs:example_main_from_readme" accordingly!) -->
 
 ```rust
-use phyne::likelihood::TreeSearchCost;
-use phyne::optimisers::{SprOptimiser, TopologyOptimiser};
+use phyne::optimisers::{SprOptimiser, TreeSearchCost, TopologyOptimiser};
 use phyne::phylo_info::PhyloInfoBuilder;
 use phyne::random::FakeGenerator;
 use phyne::substitution_models::{SubstModel, SubstitutionCostBuilder, K80};

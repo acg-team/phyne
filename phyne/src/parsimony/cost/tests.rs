@@ -1,5 +1,5 @@
 use crate::alignment::{Alignment, Sequences, MSA};
-use crate::likelihood::TreeSearchCost;
+use crate::optimisers::TreeSearchCost;
 use crate::parsimony::{
     scoring::{GapCost, ModelScoringBuilder, SimpleScoring},
     BasicParsimonyCost, DolloParsimonyCost,

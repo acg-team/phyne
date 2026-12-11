@@ -4,8 +4,7 @@ use fixedbitset::FixedBitSet;
 
 use crate::alignment::{AncestralAlignment, Sequences, MASA};
 use crate::alphabets::Alphabet;
-use crate::likelihood::TreeSearchCost;
-use crate::optimisers::rooted_nni;
+use crate::optimisers::{rooted_nni, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::random::FakeGenerator;
 use crate::tkf_model::reestimate::mapping_from_node_seq;

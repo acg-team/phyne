@@ -5,7 +5,7 @@ use rand::{Rng, SeedableRng};
 use rand_distr::Geometric;
 
 use crate::alignment::{blocks_of_ancestral_alignment, AncestralAlignment};
-use crate::likelihood::{ParamRange, PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE};
+use crate::optimisers::{ParamRange, PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE};
 use crate::random::RandomGenerator;
 use crate::tkf_model::simulate_msa::{ExpectedRootLength, FragmentSampler};
 use crate::tkf_model::{

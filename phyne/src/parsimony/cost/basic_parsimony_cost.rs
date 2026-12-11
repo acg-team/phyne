@@ -3,7 +3,7 @@ use std::fmt::Display;
 
 use crate::alignment::Alignment;
 use crate::alphabets::ParsimonySet;
-use crate::likelihood::TreeSearchCost;
+use crate::optimisers::TreeSearchCost;
 use crate::phylo_info::PhyloInfo;
 use crate::tree::{
     NodeIdx::{self, Internal, Leaf},

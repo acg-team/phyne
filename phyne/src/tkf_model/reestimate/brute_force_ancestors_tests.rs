@@ -12,7 +12,7 @@ use rayon::prelude::*;
 use crate::alignment::{
     block_borders_enforced_by_ancestral_seqs, Alignment, AncestralAlignment, MASA,
 };
-use crate::likelihood::ModelSearchCost;
+use crate::optimisers::ModelSearchCost;
 use crate::phylo_info::PhyloInfoBuilder;
 use crate::random::FakeGenerator;
 use crate::tkf_model::reestimate::cache::possible_assignments_of_edge;

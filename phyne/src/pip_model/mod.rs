@@ -12,7 +12,7 @@ use nalgebra::{DMatrix, DVector};
 use crate::alignment::{Alignment, Mapping};
 use crate::alphabets::{Alphabet, GAP};
 use crate::evolutionary_models::{EvoModel, FreqVector, ProbabilityMatrix, RateMatrix};
-use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost, PARAM_RANGE_POSITIVE};
+use crate::optimisers::{ModelSearchCost, ParamRange, TreeSearchCost, PARAM_RANGE_POSITIVE};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::{QMatrix, QMatrixMaker};
 use crate::tree::{

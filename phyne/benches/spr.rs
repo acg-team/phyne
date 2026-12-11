@@ -5,8 +5,9 @@ use itertools::Itertools;
 
 use phyne::alignment::MSA;
 use phyne::evolutionary_models::FrequencyOptimisation;
-use phyne::likelihood::TreeSearchCost;
-use phyne::optimisers::{Compatible, MoveOptimiser, SprOptimiser, TopologyOptimiser};
+use phyne::optimisers::{
+    Compatible, MoveOptimiser, SprOptimiser, TopologyOptimiser, TreeSearchCost,
+};
 use phyne::pip_model::PIPCost;
 use phyne::random::FakeRng;
 use phyne::substitution_models::{QMatrix, HKY, WAG};

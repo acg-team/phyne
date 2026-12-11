@@ -8,7 +8,7 @@ use crate::alignment::{Alignment, Sequences, MSA};
 use crate::alphabets::{Alphabet, AMINOACIDS, GAP};
 use crate::evolutionary_models::{EvoModel, FreqVector, ProbabilityMatrix, RateMatrix};
 use crate::io::read_sequences;
-use crate::likelihood::ModelSearchCost;
+use crate::optimisers::ModelSearchCost;
 use crate::parsimony::{DiagonalZeros as Z, ParsimonyModel, Rounding as R};
 use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
 use crate::substitution_models::{
@@ -1238,7 +1238,7 @@ fn setup_test_info(alphabet: &'static Alphabet) -> PhyloInfo<MSA> {
 
 #[cfg(test)]
 fn dirty_tree_costs_match_template<Q: QMatrix>(model: SubstModel<Q>) {
-    use crate::likelihood::TreeSearchCost;
+    use crate::optimisers::TreeSearchCost;
 
     let info = setup_test_info(Q::alphabet());
 
@@ -1274,7 +1274,7 @@ fn dirty_tree_costs_match() {
 
 #[cfg(test)]
 fn dirty_branch_costs_match_template<Q: QMatrix>(model: SubstModel<Q>) {
-    use crate::likelihood::TreeSearchCost;
+    use crate::optimisers::TreeSearchCost;
 
     let info = setup_test_info(Q::alphabet());
 
