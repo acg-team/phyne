@@ -36,7 +36,7 @@ mod prior;
 pub use prior::NodePrior;
 
 mod reestimate;
-pub use reestimate::{ReestimateResult, Reestimator};
+pub use reestimate::{ReestimateResult, Reestimator, SetReestimateResult};
 
 /// Compatibility re-export of the TKF transducers, which now live next to the
 /// rest of the TKF models in [`crate::tkf_model::transducer`].

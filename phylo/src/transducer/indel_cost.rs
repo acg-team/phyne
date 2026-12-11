@@ -23,8 +23,8 @@ use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::FreqVector;
 use crate::transducer::{
-    ln_path_score, Accum, EdgeMachine, PairState, ReestimateResult, Reestimator, Transducer,
-    TransducerParams,
+    ln_path_score, Accum, EdgeMachine, PairState, ReestimateResult, Reestimator,
+    SetReestimateResult, Transducer, TransducerParams,
 };
 use crate::tree::NodeIdx;
 use crate::tree::NodeIdx::{Internal, Leaf};
@@ -79,24 +79,31 @@ impl TransducerModelInfo {
         }
     }
 
-    /// Returns the `(node, machine)` pairs needed to re-estimate `node`, reusing
+    /// Returns the `(node, machine)` pairs needed to re-estimate `nodes`, reusing
     /// cached machines and building (and caching) the missing ones.
     ///
-    /// A node keys the machine of the edge above it, because that edge uses the
-    /// node's branch length.
-    pub(super) fn machines_for<T: Transducer, AA: AncestralAlignment>(
+    /// A key is the child of the edge it describes, because that edge uses the
+    /// child's branch length. For a set of nodes this is the union of the edges
+    /// above each node and the edges to their children.
+    pub(super) fn machines_for_set<T: Transducer, AA: AncestralAlignment>(
         &mut self,
         phylo: &PhyloInfo<AA>,
         model: &T,
-        node: &NodeIdx,
+        nodes: &[NodeIdx],
     ) -> Vec<(NodeIdx, EdgeMachine)> {
-        let is_root = node == &phylo.tree.root;
-        let children = phylo.tree.children(node);
-        let mut keys = Vec::with_capacity(children.len() + usize::from(!is_root));
-        if !is_root {
-            keys.push(*node);
+        let mut keys: Vec<NodeIdx> = Vec::new();
+        for node in nodes {
+            if node != &phylo.tree.root && !keys.contains(node) {
+                keys.push(*node);
+            }
+            for child in phylo.tree.children(node) {
+                if !keys.contains(child) {
+                    keys.push(*child);
+                }
+            }
         }
-        keys.extend(children.iter().copied());
+        keys.sort_unstable();
+        keys.dedup();
 
         keys.into_iter()
             .map(|key| {
@@ -207,6 +214,21 @@ impl<T: Transducer, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
     pub fn reestimate_node(&mut self, node: &NodeIdx) -> Result<ReestimateResult> {
         Reestimator::new(self).reestimate(node)
     }
+
+    /// Re-estimates the ancestral sequences of `nodes` jointly by Viterbi over
+    /// the alignment columns, holding every other sequence fixed.
+    ///
+    /// The returned log-likelihood is the part of the tree log-likelihood that
+    /// depends on `nodes`. The MSA is updated in place and only the incident edge
+    /// scores are invalidated.
+    pub fn reestimate_nodes(&mut self, nodes: &[NodeIdx]) -> Result<SetReestimateResult> {
+        Reestimator::new(self).reestimate_nodes(nodes)
+    }
+
+    /// Re-estimates the adjacent nodes `v1` and `v2` jointly.
+    pub fn reestimate_pair(&mut self, v1: &NodeIdx, v2: &NodeIdx) -> Result<SetReestimateResult> {
+        Reestimator::new(self).reestimate_pair(v1, v2)
+    }
 }
 
 /// Returns the mapping of `node` (its ancestral mapping for internal nodes, its
@@ -276,30 +298,74 @@ impl<T: Transducer, AA: AncestralAlignment> TreeSearchCost for TransducerIndelCo
     }
 
     fn update_tree(&mut self, tree: Tree) {
-        // A topology change (e.g. NNI) also changes which nodes are adjacent, so
-        // the ancestral sequences would have to be re-estimated before the edge
-        // scores can be refreshed. That is not implemented yet.
-        if self
+        let dirty: Vec<usize> = tree.dirty.ones().collect();
+        let topology_changed = self
             .phylo
             .tree
             .postorder()
             .iter()
-            .any(|node| self.phylo.tree.parent(node) != tree.parent(node))
-        {
+            .any(|node| self.phylo.tree.parent(node) != tree.parent(node));
+        // The only supported topology change is a single rooted NNI, which marks
+        // exactly the node whose children changed as dirty.
+        let is_nni = topology_changed && dirty.len() == 1 && {
+            let index = dirty[0];
+            let mut old_children = self.phylo.tree.nodes[index].children.clone();
+            let mut new_children = tree.nodes[index].children.clone();
+            old_children.sort_unstable();
+            new_children.sort_unstable();
+            old_children != new_children
+        };
+        if topology_changed && !is_nni {
             unimplemented!(
-                "TransducerIndelCost does not support tree updates that change the \
-                 topology (e.g. NNI): the ancestral sequences would have to be re-estimated"
+                "TransducerIndelCost only supports topology updates that are a single \
+                 rooted NNI"
             );
         }
 
-        let mut info = self.info.borrow_mut();
-        for idx in tree.dirty.ones() {
-            info.ln_edge_valid.set(idx, false);
-            info.machines_valid.set(idx, false);
+        if topology_changed {
+            // An NNI swaps one child of the dirty node with one of its siblings:
+            // the two moved subtrees keep their mappings but change parents, so
+            // their edge scores (and the dirty node's) must be recomputed. Only
+            // the dirty node and its old and new children can be affected.
+            let mut info = self.info.borrow_mut();
+            for &index in &dirty {
+                info.ln_edge_valid.set(index, false);
+                let node = self.phylo.tree.nodes[index].idx;
+                for child in self
+                    .phylo
+                    .tree
+                    .children(&node)
+                    .iter()
+                    .chain(tree.children(&node))
+                {
+                    info.ln_edge_valid.set(usize::from(*child), false);
+                }
+            }
+            drop(info);
+            self.phylo.tree = tree;
+            self.phylo.tree.clean();
+
+            let node = self.phylo.tree.nodes[dirty[0]].idx;
+            match self.phylo.tree.parent(&node) {
+                Some(parent) => {
+                    self.reestimate_pair(&parent, &node)
+                        .expect("joint re-estimation after an NNI should succeed");
+                }
+                None => {
+                    self.reestimate_node(&node)
+                        .expect("re-estimation of the root after an NNI should succeed");
+                }
+            }
+        } else {
+            let mut info = self.info.borrow_mut();
+            for idx in dirty {
+                info.ln_edge_valid.set(idx, false);
+                info.machines_valid.set(idx, false);
+            }
+            drop(info);
+            self.phylo.tree = tree;
+            self.phylo.tree.clean();
         }
-        drop(info);
-        self.phylo.tree = tree;
-        self.phylo.tree.clean();
     }
 
     fn tree(&self) -> &Tree {
@@ -426,5 +492,45 @@ mod private_tests {
         for name in ["I2", "C", "D"] {
             assert!(info.ln_edge_valid[id(name)], "{name} should stay valid");
         }
+    }
+
+    #[test]
+    fn nni_update_reestimates_the_moved_pair() {
+        use approx::assert_relative_eq;
+
+        use crate::likelihood::TreeSearchCost;
+        use crate::optimisers::rooted_nni;
+
+        let tree = tree!("(((A:1.0,B:1.0)I1:1.0,C:1.0)I2:1.0,D:1.0)R;");
+        let seqs = Sequences::new_unchecked(vec![
+            record!("R", b"-AA-"),
+            record!("I2", b"AAAA"),
+            record!("I1", b"AAAA"),
+            record!("A", b"A-A-"),
+            record!("B", b"-AA-"),
+            record!("C", b"AA--"),
+            record!("D", b"-A-A"),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        let phylo = PhyloInfo { msa, tree };
+        let model = MyTKFTransducer::default();
+        let mut cost = TransducerIndelCostBuilder::new(model.clone(), phylo).build();
+        let before = cost.logl();
+
+        // Swap `A` with `I1`'s sibling `C`; the dirty node is `I1` and the
+        // re-estimated pair is `(I2, I1)`.
+        let i1 = cost.phylo().tree.by_id("I1").idx;
+        let a = cost.phylo().tree.by_id("A").idx;
+        let new_tree = rooted_nni(&cost.phylo().tree, &i1, &a).unwrap();
+        cost.update_tree(new_tree);
+
+        let after = cost.logl();
+        assert!(
+            after >= before - 1e-8,
+            "NNI update decreased the total logl: {before} -> {after}"
+        );
+        // The cached, partially invalidated cost agrees with a fresh one.
+        let fresh = TransducerIndelCostBuilder::new(model, cost.phylo().clone()).build();
+        assert_relative_eq!(after, fresh.logl(), epsilon = 1e-10);
     }
 }

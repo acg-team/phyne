@@ -97,3 +97,6 @@ harness = false
 [[bench]]
 name = "helpers"
 harness = false
+[[bench]]
+name = "reestimate"
+harness = false

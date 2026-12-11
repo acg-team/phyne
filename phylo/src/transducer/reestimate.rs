@@ -1,34 +1,53 @@
-//! Single-node ancestral-sequence re-estimation under a [`Transducer`].
+//! Ancestral-sequence re-estimation under a [`Transducer`].
 //!
-//! Given a node `v` whose neighbours are fixed, the objective is the product of
-//! the conditional edge probabilities of every edge incident to `v`:
+//! Re-estimation maximises the product of the conditional edge probabilities of
+//! every edge incident to a set `S` of nodes, holding all other sequences fixed:
 //!
 //! ```text
-//! non-root v:  J(parent, v) * prod_children [ J(v, child) / Z(v) ]
-//! root v:      R(v)         * prod_children [ J(v, child) / Z(v) ]
+//! sum_{v in S} [ (v == root) * ln P_root(v)
+//!                - children(v).len() * ln Z(v) ]
+//! + sum_{e incident to S} ln P(child(e) | parent(e), t_e)
 //! ```
 //!
-//! (`Z(parent)` of the parent edge is constant while `v` changes and is
-//! dropped.) The DP is a Viterbi pass over the alignment columns whose state is
-//! one edge-machine state per incident edge, plus `v`'s gap/presence bit and a
-//! "has emitted any character yet" bit used by sequence-length potentials.
+//! Terms of the full-tree likelihood that do not depend on `S` (edges with no
+//! endpoint in `S`, and parent priors of edges whose parent is outside `S`) are
+//! constant and dropped. For `|S| = 1` this is the single-node objective; for a
+//! parent-child pair it is the joint two-node objective used after an NNI move.
 //!
-//! Dollo's principle is enforced locally: `v` may not be a gap in a column in
-//! which two or more of its adjacent nodes (parent and children) have a
-//! character.
+//! The DP is a Viterbi pass over the alignment columns. Its state is the last
+//! emitted [`PairState`] of every incident edge (the "carry") plus the persistent
+//! contexts of the per-node priors. Only *reachable* states are stored: since a
+//! machine has exactly one state per [`PairState`], the new state of an emitting
+//! edge is forced by the column's presence mask, so the reachable set stays small
+//! and the `4^edges` encoding is never enumerated.
+//!
+//! Dollo's principle is enforced per column and per candidate presence mask: the
+//! set of present nodes in the induced neighbourhood `S ∪ N(S)` must be
+//! connected (an empty set is allowed). For `|S| = 1` this reduces to the usual
+//! "a gap is forbidden between two adjacent characters"; for a pair it is the
+//! connectivity rule used by the TKF92 quartet DP.
 
 use fixedbitset::FixedBitSet;
 
 use crate::alignment::{AncestralAlignment, Mapping};
 use crate::phylo_info::PhyloInfo;
+use crate::transducer::indel_cost::mapping;
 use crate::transducer::{EdgeMachine, PairState, Transducer, TransducerIndelCost};
 use crate::tree::NodeIdx;
 use crate::{bail, Result};
 
 /// Sentinel machine state meaning "this edge has not emitted a column yet".
-const NOT_STARTED: usize = 3;
+const NOT_STARTED: u8 = 3;
+/// Sentinel pair state for a both-gap column, which emits nothing on the edge.
+const NO_PAIR_STATE: u8 = u8::MAX;
+/// Number of `PairState` classes: `Match`, `Insert`, `Delete`.
 const N_PAIR_STATES: usize = 3;
-const N_MACHINE_STATES: usize = N_PAIR_STATES + 1;
+/// Number of machine states: the three `PairState` classes and [`NOT_STARTED`].
+const N_MACHINE_STATES: u64 = 4;
+/// Upper bound on the number of jointly re-estimated nodes.
+const MAX_SET_NODES: usize = 8;
+/// Upper bound on the size of the Dollo neighbourhood `S ∪ N(S)` (bitmask).
+const MAX_LOCAL_NODES: usize = 64;
 
 /// Result of re-estimating a single ancestral node.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,13 +59,104 @@ pub struct ReestimateResult {
     pub mapping: Mapping,
 }
 
-#[derive(Clone)]
-struct IncidentEdge {
-    neighbor: NodeIdx,
-    /// `true` when `v` is the parent side of the edge (a child edge), `false`
-    /// when `v` is the child side (the edge to `v`'s parent).
-    v_is_parent: bool,
-    machine: EdgeMachine,
+/// Result of re-estimating a set of ancestral nodes jointly.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SetReestimateResult {
+    /// Conditional log-likelihood of the set's incident edges (and priors) under
+    /// the re-estimated sequences, i.e. the part of the tree log-likelihood that
+    /// depends on the set.
+    pub logl: f64,
+    /// The new gap/presence mappings, in the same order as the `nodes` argument.
+    pub mappings: Vec<(NodeIdx, Mapping)>,
+}
+
+/// Flat machine weights for the hot DP loop, avoiding repeated index arithmetic
+/// and bounds checks on the machine's vectors.
+#[derive(Clone, Copy)]
+struct MachineWeights {
+    ln_start: [f64; N_PAIR_STATES],
+    /// `ln_trans[previous][next]`.
+    ln_trans: [[f64; N_PAIR_STATES]; N_PAIR_STATES],
+    ln_end: [f64; N_PAIR_STATES],
+    ln_start_to_end: f64,
+}
+
+impl MachineWeights {
+    fn from_machine(machine: &EdgeMachine) -> Self {
+        debug_assert_eq!(
+            machine.n_states(),
+            N_PAIR_STATES,
+            "the re-estimation DP assumes one machine state per pair class"
+        );
+        let mut ln_start = [0.0; N_PAIR_STATES];
+        let mut ln_trans = [[0.0; N_PAIR_STATES]; N_PAIR_STATES];
+        let mut ln_end = [0.0; N_PAIR_STATES];
+        for next in 0..N_PAIR_STATES {
+            ln_start[next] = machine.ln_start(next);
+            ln_end[next] = machine.ln_end(next);
+        }
+        for (previous, row) in ln_trans.iter_mut().enumerate() {
+            for (next, weight) in row.iter_mut().enumerate() {
+                *weight = machine.ln_trans(previous, next);
+            }
+        }
+        Self {
+            ln_start,
+            ln_trans,
+            ln_end,
+            ln_start_to_end: machine.ln_start_to_end(),
+        }
+    }
+}
+
+/// Per-node prior wiring and cached per-character weights.
+struct NodePriorState {
+    /// Multiplier of the root prior (1 at the root, 0 otherwise).
+    root_scale: f64,
+    /// Multiplier of the edge parent prior (`-children(v).len()`).
+    parent_scale: f64,
+    /// Persistent context bits of the root prior (0 for non-root nodes).
+    root_bits: usize,
+    /// Persistent context bits of the parent prior.
+    parent_bits: usize,
+    /// `root_increment[context]`: weight of a character in that context.
+    root_increment: Vec<f64>,
+    /// Same for the parent prior.
+    parent_increment: Vec<f64>,
+    /// Contribution of a character when the root context is static.
+    root_static: f64,
+    /// Contribution of a character when the parent context is static.
+    parent_static: f64,
+}
+
+/// Everything about the local neighbourhood of the re-estimated set that is
+/// constant across alignment columns.
+struct NodeSetContext {
+    /// Edge machine weights (same order as the precomputed pair states).
+    machines: Vec<MachineWeights>,
+    priors: Vec<NodePriorState>,
+    /// Constant part of the objective (empty-sequence prior contributions).
+    potential_base: f64,
+    /// `pair_states[(block * n_masks + mask) * n_edges + edge]`;
+    /// [`NO_PAIR_STATE`] marks an edge that emits nothing in that block (both
+    /// endpoints absent).
+    pair_states: Vec<u8>,
+    /// `feasible[block * n_masks + mask]`: whether `mask` satisfies Dollo.
+    feasible: Vec<bool>,
+    /// Start column of every block, plus the number of columns as a final entry.
+    /// A block is a maximal run of columns in which the fixed neighbours (and
+    /// hence, for a fixed mask, every edge) have a constant presence pattern.
+    block_starts: Vec<usize>,
+    /// Whether any prior has persistent context bits. When false the whole prior
+    /// contribution only depends on the mask.
+    has_dynamic_contexts: bool,
+    /// `static_prior_add[mask]`: mask-only part of the prior contribution, i.e.
+    /// the part from priors whose context is static.
+    static_prior_add: Vec<f64>,
+    n_masks: usize,
+    n_edges: usize,
+    n_columns: usize,
+    n_blocks: usize,
 }
 
 /// Per-context weight of a character, from the model's increment wrapper.
@@ -54,334 +164,616 @@ fn prior_increments(context_bits: usize, increment: impl Fn(usize) -> f64) -> Ve
     (0..1 << context_bits).map(increment).collect()
 }
 
-/// Everything about the local neighbourhood of the node being re-estimated that
-/// is constant across alignment columns.
+/// Whether the present nodes of the local neighbourhood form a single connected
+/// component (an empty present set is connected).
 ///
-/// This includes the per-edge machines, the neighbours' presence patterns and the
-/// cached prior weights that the DP reuses for every column.
-struct NodeContext<'a> {
-    edges: Vec<IncidentEdge>,
-    /// Mapping of the fixed neighbour of each edge (same order as `edges`).
-    neighbour_mappings: Vec<&'a Mapping>,
-    /// Number of adjacent nodes with a character in each column (Dollo rule).
-    adjacent_count: Vec<usize>,
-    is_root: bool,
-    /// Multiplier of the root prior (1 at the root, 0 otherwise).
-    root_prior_scale: f64,
-    /// Multiplier of the edge parent prior (`-k_children`).
-    parent_prior_scale: f64,
-    /// `root_prior_increment[context]`: weight of a character in that context, as
-    /// reported by the root prior.
-    root_prior_increment: Vec<f64>,
-    /// Same for the edge parent prior.
-    parent_prior_increment: Vec<f64>,
-    /// Constant part of the objective (empty-sequence prior contributions).
-    potential_base: f64,
+/// `adjacency[i]` is the bitmask of the neighbours of local node `i`.
+fn present_is_connected(present: u64, adjacency: &[u64]) -> bool {
+    let mut visited = present & present.wrapping_neg();
+    let mut frontier = visited;
+    while frontier != 0 {
+        let mut neighbours = 0u64;
+        let mut bits = frontier;
+        while bits != 0 {
+            let index = bits.trailing_zeros() as usize;
+            neighbours |= adjacency[index];
+            bits &= bits - 1;
+        }
+        frontier = neighbours & present & !visited;
+        visited |= frontier;
+    }
+    visited & present == present
 }
 
-impl<'a> NodeContext<'a> {
+impl NodeSetContext {
     fn new<T: Transducer, AA: AncestralAlignment>(
-        phylo: &'a PhyloInfo<AA>,
+        phylo: &PhyloInfo<AA>,
         model: &T,
-        node: &NodeIdx,
+        nodes: &[NodeIdx],
         machines: &[(NodeIdx, EdgeMachine)],
     ) -> Result<Self> {
-        if let NodeIdx::Leaf(_) = node {
-            bail!(AncestralAlignment, "cannot re-estimate a leaf node: {node}");
+        if nodes.is_empty() {
+            bail!(AncestralAlignment, "no nodes to re-estimate");
+        }
+        if nodes.len() > MAX_SET_NODES {
+            bail!(
+                AncestralAlignment,
+                "joint re-estimation supports at most {MAX_SET_NODES} nodes"
+            );
+        }
+        for (index, node) in nodes.iter().enumerate() {
+            if matches!(node, NodeIdx::Leaf(_)) {
+                bail!(AncestralAlignment, "cannot re-estimate a leaf node: {node}");
+            }
+            if nodes[..index].contains(node) {
+                bail!(
+                    AncestralAlignment,
+                    "node {node} appears twice in the re-estimation set"
+                );
+            }
         }
 
         let tree = &phylo.tree;
         let n_columns = phylo.msa.len();
-        let is_root = node == &tree.root;
 
-        // Reuse an already-built machine when the caller provides one (the edge
-        // above a node is keyed by that node, since it uses the node's blen).
-        let machine_for = |key: &NodeIdx, blen: f64| {
+        // Every edge incident to `S`, identified (and cached) by its child.
+        let mut edge_children: Vec<NodeIdx> = Vec::new();
+        for node in nodes {
+            if node != &tree.root && !edge_children.contains(node) {
+                edge_children.push(*node);
+            }
+            for child in tree.children(node) {
+                if !edge_children.contains(child) {
+                    edge_children.push(*child);
+                }
+            }
+        }
+
+        // Local neighbourhood `S ∪ N(S)` for the Dollo connectivity check.
+        let mut local_nodes: Vec<NodeIdx> = nodes.to_vec();
+        let mut fixed_mappings: Vec<(NodeIdx, &Mapping)> = Vec::new();
+        let mut endpoints: Vec<(NodeIdx, NodeIdx)> = Vec::with_capacity(edge_children.len());
+        for child in &edge_children {
+            let parent = tree
+                .parent(child)
+                .expect("only the root has no parent and the root is not an edge child");
+            endpoints.push((parent, *child));
+        }
+        for (parent, child) in &endpoints {
+            for node in [*parent, *child] {
+                if !local_nodes.contains(&node) {
+                    local_nodes.push(node);
+                    if !nodes.contains(&node) {
+                        fixed_mappings.push((node, mapping(phylo, &node)));
+                    }
+                }
+            }
+        }
+        if local_nodes.len() > MAX_LOCAL_NODES {
+            bail!(
+                AncestralAlignment,
+                "the Dollo neighbourhood of {nodes:?} has {} nodes, more than the supported \
+                 {MAX_LOCAL_NODES}",
+                local_nodes.len()
+            );
+        }
+
+        let machine_for = |child: &NodeIdx| -> EdgeMachine {
             machines
                 .iter()
-                .find(|(cached, _)| cached == key)
+                .find(|(key, _)| key == child)
                 .map(|(_, machine)| machine.clone())
-                .unwrap_or_else(|| model.edge_machine(blen))
+                .unwrap_or_else(|| model.edge_machine(tree.node(child).blen))
         };
-
-        let mut edges = Vec::with_capacity(tree.children(node).len() + usize::from(!is_root));
-        if !is_root {
-            let parent = tree.parent(node).expect("non-root node has a parent");
-            edges.push(IncidentEdge {
-                neighbor: parent,
-                v_is_parent: false,
-                machine: machine_for(node, tree.node(node).blen),
-            });
-        }
-        for child in tree.children(node) {
-            edges.push(IncidentEdge {
-                neighbor: *child,
-                v_is_parent: true,
-                machine: machine_for(child, tree.node(child).blen),
-            });
-        }
-        if edges.is_empty() {
-            bail!(AncestralAlignment, "node {node} has no incident edges");
-        }
-
-        let neighbour_mappings: Vec<&Mapping> = edges
+        let edge_machines: Vec<MachineWeights> = edge_children
             .iter()
-            .map(|edge| crate::transducer::indel_cost::mapping(phylo, &edge.neighbor))
+            .map(|child| MachineWeights::from_machine(&machine_for(child)))
             .collect();
-        let adjacent_count: Vec<usize> = (0..n_columns)
-            .map(|site| {
-                neighbour_mappings
+
+        let n_edges = edge_machines.len();
+        let n_masks = 1usize << nodes.len();
+        let local_index = |node: &NodeIdx| -> usize {
+            local_nodes
+                .iter()
+                .position(|candidate| candidate == node)
+                .expect("every endpoint is a local node")
+        };
+        let local_edges: Vec<(usize, usize)> = endpoints
+            .iter()
+            .map(|(parent, child)| (local_index(parent), local_index(child)))
+            .collect();
+        // `local_nodes` starts with the re-estimated nodes, so mask bit `j` is
+        // also local bit `j`; only the fixed part of the presence mask differs
+        // between columns.
+        let mut adjacency = vec![0u64; local_nodes.len()];
+        for &(parent, child) in &local_edges {
+            adjacency[parent] |= 1u64 << child;
+            adjacency[child] |= 1u64 << parent;
+        }
+        let mut fixed_present = vec![0u64; n_columns];
+        for column in 0..n_columns {
+            let mut present = 0u64;
+            for (local, node) in local_nodes.iter().enumerate() {
+                if nodes.contains(node) {
+                    continue;
+                }
+                let mapping = fixed_mappings
                     .iter()
-                    .filter(|mapping| mapping[site].is_some())
-                    .count()
+                    .find(|(candidate, _)| candidate == node)
+                    .map(|(_, mapping)| *mapping)
+                    .expect("every fixed local node has a mapping");
+                if mapping[column].is_some() {
+                    present |= 1u64 << local;
+                }
+            }
+            fixed_present[column] = present;
+        }
+
+        // A block boundary occurs where any fixed neighbour gains or loses a
+        // character. Within a block every fixed presence bit is constant, so for
+        // a fixed mask the pair state of every edge is constant too. The DP can
+        // therefore apply one block transition of length `len` instead of `len`
+        // identical column transitions.
+        let mut block_starts: Vec<usize> = Vec::new();
+        if n_columns > 0 {
+            block_starts.push(0);
+            for column in 1..n_columns {
+                if fixed_present[column] != fixed_present[column - 1] {
+                    block_starts.push(column);
+                }
+            }
+            block_starts.push(n_columns);
+        }
+        let n_blocks = block_starts.len().saturating_sub(1);
+        let block_fixed: Vec<u64> = (0..n_blocks)
+            .map(|block| fixed_present[block_starts[block]])
+            .collect();
+
+        // Precompute Dollo feasibility and the emitted pair state of every edge
+        // for every (block, mask), so neither is recomputed in the DP loop.
+        let mut pair_states = vec![NO_PAIR_STATE; n_blocks * n_masks * n_edges];
+        let mut feasible = vec![false; n_blocks * n_masks];
+        for block in 0..n_blocks {
+            let fixed = block_fixed[block];
+            for mask in 0..n_masks {
+                let present = fixed | mask as u64;
+                let is_feasible = present == 0 || present_is_connected(present, &adjacency);
+                feasible[block * n_masks + mask] = is_feasible;
+                if !is_feasible {
+                    continue;
+                }
+                let base = (block * n_masks + mask) * n_edges;
+                for (edge, (parent, child)) in local_edges.iter().enumerate() {
+                    let parent_has_char = present & (1u64 << parent) != 0;
+                    let child_has_char = present & (1u64 << child) != 0;
+                    pair_states[base + edge] =
+                        match PairState::from_presence(parent_has_char, child_has_char) {
+                            Some(state) => state as u8,
+                            None => NO_PAIR_STATE,
+                        };
+                }
+            }
+        }
+
+        let mut priors = Vec::with_capacity(nodes.len());
+        let mut potential_base = 0.0;
+        for node in nodes {
+            let is_root = node == &tree.root;
+            let root_scale = if is_root { 1.0 } else { 0.0 };
+            let parent_scale = -(tree.children(node).len() as f64);
+            let root_bits = if is_root {
+                model.root_context_bits()
+            } else {
+                0
+            };
+            let parent_bits = model.parent_context_bits();
+            if is_root {
+                potential_base += model.root_base();
+            }
+            potential_base += parent_scale * model.parent_base();
+            priors.push(NodePriorState {
+                root_scale,
+                parent_scale,
+                root_bits,
+                parent_bits,
+                root_increment: prior_increments(root_bits, |context| {
+                    model.root_increment(context)
+                }),
+                parent_increment: prior_increments(parent_bits, |context| {
+                    model.parent_increment(context)
+                }),
+                root_static: if root_bits == 0 {
+                    root_scale * model.root_increment(0)
+                } else {
+                    0.0
+                },
+                parent_static: if parent_bits == 0 {
+                    parent_scale * model.parent_increment(0)
+                } else {
+                    0.0
+                },
+            });
+        }
+
+        // The encoded DP state is a `u64`: two bits per incident edge plus the
+        // prior context bits of every re-estimated node must fit.
+        let state_bits = 2 * n_edges
+            + priors
+                .iter()
+                .map(|prior| prior.root_bits + prior.parent_bits)
+                .sum::<usize>();
+        if state_bits > 63 {
+            bail!(
+                AncestralAlignment,
+                "the re-estimation state space of {nodes:?} needs {state_bits} bits, more than \
+                 the supported 63"
+            );
+        }
+        let has_dynamic_contexts = priors
+            .iter()
+            .any(|prior| prior.root_bits > 0 || prior.parent_bits > 0);
+        let static_prior_add: Vec<f64> = (0..n_masks)
+            .map(|mask| {
+                let mut add = 0.0;
+                for (index, prior) in priors.iter().enumerate() {
+                    if mask & (1 << index) != 0 {
+                        add += prior.root_static + prior.parent_static;
+                    }
+                }
+                add
             })
             .collect();
 
-        let k_children = tree.children(node).len();
-        let root_prior_scale = if is_root { 1.0 } else { 0.0 };
-        let parent_prior_scale = -(k_children as f64);
-        let potential_base =
-            root_prior_scale * model.root_base() + parent_prior_scale * model.parent_base();
-        // Cache the per-character prior weights: they depend only on the model
-        // parameters and the persistent context, so they are computed once per
-        // re-estimation instead of once per DP transition.
-        let root_prior_increment =
-            prior_increments(model.root_context_bits(), |ctx| model.root_increment(ctx));
-        let parent_prior_increment = prior_increments(model.parent_context_bits(), |ctx| {
-            model.parent_increment(ctx)
-        });
-
         Ok(Self {
-            edges,
-            neighbour_mappings,
-            adjacent_count,
-            is_root,
-            root_prior_scale,
-            parent_prior_scale,
-            root_prior_increment,
-            parent_prior_increment,
+            machines: edge_machines,
+            priors,
             potential_base,
+            pair_states,
+            feasible,
+            block_starts,
+            has_dynamic_contexts,
+            static_prior_add,
+            n_masks,
+            n_edges,
+            n_columns,
+            n_blocks,
         })
     }
-
-    fn n_edges(&self) -> usize {
-        self.edges.len()
-    }
 }
 
-/// Encoding of the DP state: one edge-machine state per incident edge and the
-/// persistent contexts of the root and parent priors.
-struct StateSpace {
-    n_edges: usize,
-    root_bits: usize,
-    parent_bits: usize,
+/// Encodes the carry vector and the per-node prior contexts into a DP state.
+fn encode_state(carry: &[u8], contexts: &[(u16, u16)], priors: &[NodePriorState]) -> u64 {
+    let mut state = 0u64;
+    for &machine_state in carry {
+        state = (state << 2) | machine_state as u64;
+    }
+    for (index, prior) in priors.iter().enumerate() {
+        let (root_context, parent_context) = contexts[index];
+        state = (state << prior.root_bits) | root_context as u64;
+        state = (state << prior.parent_bits) | parent_context as u64;
+    }
+    state
 }
 
-impl StateSpace {
-    fn new(n_edges: usize, root_bits: usize, parent_bits: usize) -> Self {
-        Self {
-            n_edges,
-            root_bits,
-            parent_bits,
-        }
-    }
-
-    fn len(&self) -> usize {
-        N_MACHINE_STATES.pow(self.n_edges as u32)
-            * (1usize << self.root_bits)
-            * (1usize << self.parent_bits)
-    }
-
-    fn initial_state(&self) -> usize {
-        self.encode(&vec![NOT_STARTED; self.n_edges], 0, 0)
-    }
-
-    fn encode(&self, machine_states: &[usize], root_ctx: usize, parent_ctx: usize) -> usize {
-        let mut tuple = 0usize;
-        for &state in machine_states {
-            tuple = tuple * N_MACHINE_STATES + state;
-        }
-        let root_mask = (1usize << self.root_bits) - 1;
-        let parent_mask = (1usize << self.parent_bits) - 1;
-        ((tuple << self.root_bits) | (root_ctx & root_mask)) << self.parent_bits
-            | (parent_ctx & parent_mask)
-    }
-
-    fn decode(&self, state: usize) -> (Vec<usize>, usize, usize) {
-        let parent_mask = (1usize << self.parent_bits) - 1;
-        let parent_ctx = state & parent_mask;
-        let mut rest = state >> self.parent_bits;
-        let root_mask = (1usize << self.root_bits) - 1;
-        let root_ctx = rest & root_mask;
-        rest >>= self.root_bits;
-        let mut machine_states = vec![0usize; self.n_edges];
-        for slot in machine_states.iter_mut().rev() {
-            *slot = rest % N_MACHINE_STATES;
-            rest /= N_MACHINE_STATES;
-        }
-        (machine_states, root_ctx, parent_ctx)
-    }
-}
-
-/// Incremental score and next state of one Viterbi move, or `None` if a
-/// required machine transition is forbidden.
-struct Step<'a> {
-    site: usize,
-    machine_states: &'a [usize],
-    prev_root_ctx: usize,
-    prev_parent_ctx: usize,
-    v_has_char: bool,
-}
-
-fn transition<T: Transducer>(
-    context: &NodeContext<'_>,
-    space: &StateSpace,
-    model: &T,
-    step: &Step<'_>,
-) -> Option<(f64, usize)> {
-    let mut score = 0.0;
-    let mut new_machine_states = step.machine_states.to_vec();
-    for (edge_idx, edge) in context.edges.iter().enumerate() {
-        let neighbor_has_char = context.neighbour_mappings[edge_idx][step.site].is_some();
-        let (parent_has_char, child_has_char) = if edge.v_is_parent {
-            (step.v_has_char, neighbor_has_char)
-        } else {
-            (neighbor_has_char, step.v_has_char)
-        };
-        let Some(pair_state) = PairState::from_presence(parent_has_char, child_has_char) else {
-            continue;
-        };
-        let state_idx = pair_state as usize;
-        let weight = if step.machine_states[edge_idx] == NOT_STARTED {
-            edge.machine.ln_start(state_idx)
-        } else {
-            edge.machine
-                .ln_trans(step.machine_states[edge_idx], state_idx)
-        };
-        if weight == f64::NEG_INFINITY {
-            return None;
-        }
-        score += weight;
-        new_machine_states[edge_idx] = state_idx;
-    }
-    if step.v_has_char {
-        score += context.root_prior_scale * context.root_prior_increment[step.prev_root_ctx];
-        score += context.parent_prior_scale * context.parent_prior_increment[step.prev_parent_ctx];
-    }
-    let next_root_ctx = model.root_next_context(step.prev_root_ctx, step.v_has_char);
-    let next_parent_ctx = model.parent_next_context(step.prev_parent_ctx, step.v_has_char);
-    Some((
-        score,
-        space.encode(&new_machine_states, next_root_ctx, next_parent_ctx),
-    ))
-}
-
-/// Runs one Viterbi column, filling `next` and the backpointers for `site`.
-fn viterbi_step<T: Transducer>(
-    context: &NodeContext<'_>,
-    space: &StateSpace,
-    model: &T,
-    site: usize,
-    prev: &[f64],
-    next: &mut [f64],
-    back: &mut [(u32, bool)],
+/// Inverse of [`encode_state`], filling reusable buffers.
+fn decode_state(
+    mut state: u64,
+    carry: &mut [u8],
+    contexts: &mut [(u16, u16)],
+    priors: &[NodePriorState],
 ) {
-    for (prev_state, &prev_score) in prev.iter().enumerate() {
-        if prev_score == f64::NEG_INFINITY {
-            continue;
-        }
-        let (machine_states, root_ctx, parent_ctx) = space.decode(prev_state);
-        for v_has_char in [false, true] {
-            // Dollo: a gap is forbidden between two adjacent characters.
-            if !v_has_char && context.adjacent_count[site] >= 2 {
-                continue;
-            }
-            let step = Step {
-                site,
-                machine_states: &machine_states,
-                prev_root_ctx: root_ctx,
-                prev_parent_ctx: parent_ctx,
-                v_has_char,
-            };
-            let Some((increment, next_state)) = transition(context, space, model, &step) else {
-                continue;
-            };
-            let total = prev_score + increment;
-            if total > next[next_state] {
-                next[next_state] = total;
-                back[site * space.len() + next_state] = (prev_state as u32, v_has_char);
-            }
-        }
+    for index in (0..priors.len()).rev() {
+        let prior = &priors[index];
+        let parent_mask = (1u64 << prior.parent_bits) - 1;
+        contexts[index].1 = (state & parent_mask) as u16;
+        state >>= prior.parent_bits;
+        let root_mask = (1u64 << prior.root_bits) - 1;
+        contexts[index].0 = (state & root_mask) as u16;
+        state >>= prior.root_bits;
+    }
+    for slot in carry.iter_mut().rev() {
+        *slot = (state & (N_MACHINE_STATES - 1)) as u8;
+        state >>= 2;
     }
 }
 
-/// Adds the per-edge end weights and the potential base to every final state,
-/// returning the best score and state.
-fn finalize(context: &NodeContext<'_>, space: &StateSpace, scores: &[f64]) -> Option<(f64, usize)> {
-    let mut best_score = f64::NEG_INFINITY;
-    let mut best_state = usize::MAX;
-    for (state, &score) in scores.iter().enumerate() {
-        if score == f64::NEG_INFINITY {
-            continue;
+/// Largest state space for which the DP uses a dense score table instead of a
+/// linear search over reachable states.
+const DENSE_STATE_LIMIT: usize = 1 << 15;
+
+/// Number of encodable states, or [`usize::MAX`] on overflow.
+fn state_space_len(context: &NodeSetContext) -> usize {
+    let mut len = 1usize;
+    for _ in 0..context.n_edges {
+        let Some(next) = len.checked_mul(N_MACHINE_STATES as usize) else {
+            return usize::MAX;
+        };
+        len = next;
+    }
+    for prior in &context.priors {
+        for bits in [prior.root_bits, prior.parent_bits] {
+            let Some(next) = len.checked_mul(1usize << bits) else {
+                return usize::MAX;
+            };
+            len = next;
         }
-        let (machine_states, _, _) = space.decode(state);
-        let mut total = score + context.potential_base;
-        for (edge_idx, edge) in context.edges.iter().enumerate() {
-            let machine_state = machine_states[edge_idx];
+    }
+    len
+}
+
+/// One reachable DP state of a column.
+#[derive(Clone, Copy)]
+struct Reachable {
+    state: u64,
+    score: f64,
+    previous: u64,
+    mask: u32,
+}
+
+/// Applies the context transition `len` times and returns the final context.
+fn repeat_context(next: impl Fn(usize) -> usize, mut context: usize, len: usize) -> usize {
+    for _ in 0..len {
+        let next_context = next(context);
+        if next_context == context {
+            return context;
+        }
+        context = next_context;
+    }
+    context
+}
+
+/// Sum of `increment[context]` over `len` repetitions of `next`, plus the final
+/// context.
+fn repeat_prior_contribution(
+    increment: &[f64],
+    next: impl Fn(usize) -> usize,
+    mut context: usize,
+    len: usize,
+) -> (f64, usize) {
+    let mut total = 0.0;
+    let mut steps = 0;
+    while steps < len {
+        total += increment[context];
+        steps += 1;
+        let next_context = next(context);
+        if next_context == context {
+            total += (len - steps) as f64 * increment[context];
+            break;
+        }
+        context = next_context;
+    }
+    (total, context)
+}
+
+/// Runs the Viterbi DP over all columns, returning the best score and the chosen
+/// presence mask of every column.
+fn viterbi<T: Transducer>(context: &NodeSetContext, model: &T) -> Option<(f64, Vec<u32>)> {
+    let n_edges = context.n_edges;
+    let n_masks = context.n_masks;
+    let n_blocks = context.n_blocks;
+    let mut carry = vec![NOT_STARTED; n_edges];
+    let mut new_carry = vec![NOT_STARTED; n_edges];
+    let mut contexts = vec![(0u16, 0u16); context.priors.len()];
+    let mut next_contexts = contexts.clone();
+
+    let initial = encode_state(&carry, &contexts, &context.priors);
+    let mut previous = vec![Reachable {
+        state: initial,
+        score: 0.0,
+        previous: initial,
+        mask: 0,
+    }];
+    let mut next: Vec<Reachable> = Vec::new();
+    let mut back: Vec<(u64, u64, u32)> = Vec::new();
+    let mut back_starts: Vec<usize> = Vec::with_capacity(n_blocks + 1);
+
+    // Small state spaces use a dense score table (O(1) instead of a linear scan
+    // over reachable states); large ones fall back to the sparse representation.
+    let space_len = state_space_len(context);
+    let dense = space_len <= DENSE_STATE_LIMIT;
+    let mut dense_score: Vec<f64> = if dense {
+        vec![f64::NEG_INFINITY; space_len]
+    } else {
+        Vec::new()
+    };
+    let mut dense_from: Vec<(u64, u32)> = if dense {
+        vec![(0, 0); dense_score.len()]
+    } else {
+        Vec::new()
+    };
+    let mut touched: Vec<u64> = Vec::new();
+
+    for block in 0..n_blocks {
+        back_starts.push(back.len());
+        if dense {
+            touched.clear();
+        } else {
+            next.clear();
+        }
+        let len = context.block_starts[block + 1] - context.block_starts[block];
+        let len_score = len as f64;
+        let feasible = &context.feasible[block * n_masks..(block + 1) * n_masks];
+        for entry in &previous {
+            decode_state(entry.state, &mut carry, &mut contexts, &context.priors);
+            for (mask, &is_feasible) in feasible.iter().enumerate() {
+                if !is_feasible {
+                    continue;
+                }
+                let base = (block * n_masks + mask) * n_edges;
+                new_carry.copy_from_slice(&carry);
+                let mut score = 0.0;
+                let mut feasible_path = true;
+                for edge_index in 0..n_edges {
+                    let pair_state = context.pair_states[base + edge_index];
+                    if pair_state == NO_PAIR_STATE {
+                        continue;
+                    }
+                    let machine = &context.machines[edge_index];
+                    let diagonal = machine.ln_trans[pair_state as usize][pair_state as usize];
+                    // The pair state is constant over the block, so after the
+                    // first column every further column uses the diagonal
+                    // transition of the emitted state.
+                    let repeat = if len > 1 {
+                        (len - 1) as f64 * diagonal
+                    } else {
+                        0.0
+                    };
+                    let weight = if carry[edge_index] == NOT_STARTED {
+                        machine.ln_start[pair_state as usize] + repeat
+                    } else if carry[edge_index] == pair_state {
+                        len_score * diagonal
+                    } else {
+                        machine.ln_trans[carry[edge_index] as usize][pair_state as usize] + repeat
+                    };
+                    if weight == f64::NEG_INFINITY {
+                        feasible_path = false;
+                        break;
+                    }
+                    score += weight;
+                    new_carry[edge_index] = pair_state;
+                }
+                if !feasible_path {
+                    continue;
+                }
+
+                score += len_score * context.static_prior_add[mask];
+                if context.has_dynamic_contexts {
+                    next_contexts.copy_from_slice(&contexts);
+                    for (index, prior) in context.priors.iter().enumerate() {
+                        let has_char = mask & (1 << index) != 0;
+                        if prior.root_bits > 0 {
+                            if has_char {
+                                let (add, next) = repeat_prior_contribution(
+                                    &prior.root_increment,
+                                    |context| model.root_next_context(context, true),
+                                    contexts[index].0 as usize,
+                                    len,
+                                );
+                                score += prior.root_scale * add;
+                                next_contexts[index].0 = next as u16;
+                            } else {
+                                next_contexts[index].0 = repeat_context(
+                                    |context| model.root_next_context(context, false),
+                                    contexts[index].0 as usize,
+                                    len,
+                                ) as u16;
+                            }
+                        }
+                        if prior.parent_bits > 0 {
+                            if has_char {
+                                let (add, next) = repeat_prior_contribution(
+                                    &prior.parent_increment,
+                                    |context| model.parent_next_context(context, true),
+                                    contexts[index].1 as usize,
+                                    len,
+                                );
+                                score += prior.parent_scale * add;
+                                next_contexts[index].1 = next as u16;
+                            } else {
+                                next_contexts[index].1 = repeat_context(
+                                    |context| model.parent_next_context(context, false),
+                                    contexts[index].1 as usize,
+                                    len,
+                                ) as u16;
+                            }
+                        }
+                    }
+                }
+
+                let state = encode_state(&new_carry, &next_contexts, &context.priors);
+                let total = entry.score + score;
+                if dense {
+                    let index = state as usize;
+                    if total > dense_score[index] {
+                        if dense_score[index] == f64::NEG_INFINITY {
+                            touched.push(state);
+                        }
+                        dense_score[index] = total;
+                        dense_from[index] = (entry.state, mask as u32);
+                    }
+                } else if let Some(reachable) =
+                    next.iter_mut().find(|reachable| reachable.state == state)
+                {
+                    if total > reachable.score {
+                        reachable.score = total;
+                        reachable.previous = entry.state;
+                        reachable.mask = mask as u32;
+                    }
+                } else {
+                    next.push(Reachable {
+                        state,
+                        score: total,
+                        previous: entry.state,
+                        mask: mask as u32,
+                    });
+                }
+            }
+        }
+
+        if dense {
+            previous.clear();
+            for &state in &touched {
+                let index = state as usize;
+                let (from, mask) = dense_from[index];
+                previous.push(Reachable {
+                    state,
+                    score: dense_score[index],
+                    previous: from,
+                    mask,
+                });
+                dense_score[index] = f64::NEG_INFINITY;
+            }
+        } else {
+            std::mem::swap(&mut previous, &mut next);
+        }
+        back.extend(
+            previous
+                .iter()
+                .map(|reachable| (reachable.state, reachable.previous, reachable.mask)),
+        );
+    }
+    back_starts.push(back.len());
+
+    let mut best_score = f64::NEG_INFINITY;
+    let mut best_state = u64::MAX;
+    for entry in &previous {
+        decode_state(entry.state, &mut carry, &mut contexts, &context.priors);
+        let mut total = entry.score + context.potential_base;
+        for (edge_index, machine) in context.machines.iter().enumerate() {
+            let machine_state = carry[edge_index];
             total += if machine_state == NOT_STARTED {
-                edge.machine.ln_start_to_end()
+                machine.ln_start_to_end
             } else {
-                edge.machine.ln_end(machine_state)
+                machine.ln_end[machine_state as usize]
             };
         }
         if total > best_score {
             best_score = total;
-            best_state = state;
+            best_state = entry.state;
         }
     }
-    (best_state != usize::MAX).then_some((best_score, best_state))
-}
+    if best_state == u64::MAX {
+        return None;
+    }
 
-/// Follows the backpointers from `best_state` to recover `v`'s presence bit per
-/// column.
-fn backtrack(
-    space: &StateSpace,
-    back: &[(u32, bool)],
-    best_state: usize,
-    n_columns: usize,
-) -> FixedBitSet {
-    let mut has_char = FixedBitSet::with_capacity(n_columns);
+    let mut block_masks = vec![0u32; n_blocks];
     let mut state = best_state;
-    for site in (0..n_columns).rev() {
-        let (prev_state, chosen_v_has_char) = back[site * space.len() + state];
-        if chosen_v_has_char {
-            has_char.insert(site);
-        }
-        state = prev_state as usize;
+    for block in (0..n_blocks).rev() {
+        let entries = &back[back_starts[block]..back_starts[block + 1]];
+        let entry = entries
+            .iter()
+            .find(|entry| entry.0 == state)
+            .expect("every chosen state has a backpointer");
+        state = entry.1;
+        block_masks[block] = entry.2;
     }
-    has_char
-}
-
-/// Runs the Viterbi DP over all columns, returning the best score and `v`'s
-/// presence bit per column.
-fn viterbi<T: Transducer>(
-    context: &NodeContext<'_>,
-    space: &StateSpace,
-    model: &T,
-    n_columns: usize,
-) -> Option<(f64, FixedBitSet)> {
-    let mut prev = vec![f64::NEG_INFINITY; space.len()];
-    prev[space.initial_state()] = 0.0;
-    let mut back = vec![(u32::MAX, false); n_columns * space.len()];
-
-    for site in 0..n_columns {
-        let mut next = vec![f64::NEG_INFINITY; space.len()];
-        viterbi_step(context, space, model, site, &prev, &mut next, &mut back);
-        prev = next;
+    let mut masks = vec![0u32; context.n_columns];
+    for (block, &mask) in block_masks.iter().enumerate() {
+        let start = context.block_starts[block];
+        let end = context.block_starts[block + 1];
+        masks[start..end].fill(mask);
     }
-
-    let (best_score, best_state) = finalize(context, space, &prev)?;
-    Some((best_score, backtrack(space, &back, best_state, n_columns)))
+    Some((best_score, masks))
 }
 
 /// Converts a per-column presence pattern into an ancestral [`Mapping`].
@@ -409,11 +801,34 @@ pub(crate) fn reestimate_node<T: Transducer, AA: AncestralAlignment>(
     model: &T,
     node: &NodeIdx,
 ) -> Result<ReestimateResult> {
-    reestimate_with_machines(phylo, model, node, &[])
+    let result = reestimate_set_with_machines(phylo, model, std::slice::from_ref(node), &[])?;
+    let (_, mapping) = result
+        .mappings
+        .into_iter()
+        .next()
+        .expect("re-estimating one node yields one mapping");
+    Ok(ReestimateResult {
+        logl: result.logl,
+        mapping,
+    })
+}
+
+/// Re-estimates the pair `v1`, `v2` jointly and updates the MSA in place,
+/// building the incident edge machines from the model.
+///
+/// Only used by the tests; the cost re-estimation path reuses its machine cache.
+#[cfg(test)]
+pub(crate) fn reestimate_pair<T: Transducer, AA: AncestralAlignment>(
+    phylo: &mut PhyloInfo<AA>,
+    model: &T,
+    v1: &NodeIdx,
+    v2: &NodeIdx,
+) -> Result<SetReestimateResult> {
+    reestimate_set_with_machines(phylo, model, &[*v1, *v2], &[])
 }
 
 /// Re-estimates nodes of a [`TransducerIndelCost`], borrowing it so the cost's
-/// edge-machine cache can be reused (analogous to the TKF
+/// edge-machine cache can be reused (analogous to the TKF92
 /// `EdgeSeqsReestimator`).
 ///
 /// [`TransducerIndelCost`]: crate::transducer::TransducerIndelCost
@@ -430,47 +845,79 @@ impl<'a, T: Transducer, AA: AncestralAlignment> Reestimator<'a, T, AA> {
     /// Re-estimates the ancestral sequence at `node` in place, reusing the
     /// cost's cached machines where possible.
     pub fn reestimate(&mut self, node: &NodeIdx) -> Result<ReestimateResult> {
+        let result = self.reestimate_nodes(std::slice::from_ref(node))?;
+        let (_, mapping) = result
+            .mappings
+            .into_iter()
+            .next()
+            .expect("re-estimating one node yields one mapping");
+        Ok(ReestimateResult {
+            logl: result.logl,
+            mapping,
+        })
+    }
+
+    /// Re-estimates the ancestral sequences of `nodes` jointly, holding every
+    /// other sequence fixed, and updates the MSA in place.
+    ///
+    /// The returned objective is the part of the tree log-likelihood that depends
+    /// on `nodes`. Re-estimation only invalidates the edge scores incident to the
+    /// set, so cached machines and untouched edge scores are reused.
+    pub fn reestimate_nodes(&mut self, nodes: &[NodeIdx]) -> Result<SetReestimateResult> {
         let machines = {
             let mut info = self.cost.info.borrow_mut();
-            info.machines_for(&self.cost.phylo, &self.cost.model, node)
+            info.machines_for_set(&self.cost.phylo, &self.cost.model, nodes)
         };
         let result =
-            reestimate_with_machines(&mut self.cost.phylo, &self.cost.model, node, &machines)?;
-        let children = self.cost.phylo.tree.children(node);
-        self.cost
-            .info
-            .borrow_mut()
-            .invalidate_incident(node, children);
+            reestimate_set_with_machines(&mut self.cost.phylo, &self.cost.model, nodes, &machines)?;
+        let mut info = self.cost.info.borrow_mut();
+        for node in nodes {
+            let children = self.cost.phylo.tree.children(node);
+            info.invalidate_incident(node, children);
+        }
         Ok(result)
+    }
+
+    /// Re-estimates the adjacent nodes `v1` and `v2` jointly.
+    ///
+    /// This is the local move used after an NNI: the two sequences whose
+    /// neighbourhood changed are re-optimised together, which is never worse than
+    /// re-estimating them one after the other.
+    pub fn reestimate_pair(&mut self, v1: &NodeIdx, v2: &NodeIdx) -> Result<SetReestimateResult> {
+        self.reestimate_nodes(&[*v1, *v2])
     }
 }
 
-/// Re-estimation core: like [`reestimate_node`], but reuses the given
-/// `(node, machine)` pairs. A pair applies to the edge whose branch length
-/// belongs to the keyed node.
-fn reestimate_with_machines<T: Transducer, AA: AncestralAlignment>(
+/// Re-estimation core: like [`reestimate_node`], but for a set of nodes and
+/// reusing the given `(node, machine)` pairs. A key is the child of the edge it
+/// describes, because that edge uses the child's branch length.
+fn reestimate_set_with_machines<T: Transducer, AA: AncestralAlignment>(
     phylo: &mut PhyloInfo<AA>,
     model: &T,
-    node: &NodeIdx,
+    nodes: &[NodeIdx],
     machines: &[(NodeIdx, EdgeMachine)],
-) -> Result<ReestimateResult> {
-    let context = NodeContext::new(phylo, model, node, machines)?;
-    let root_bits = if context.is_root {
-        model.root_context_bits()
-    } else {
-        0
-    };
-    let space = StateSpace::new(context.n_edges(), root_bits, model.parent_context_bits());
-    let Some((logl, has_char)) = viterbi(&context, &space, model, phylo.msa.len()) else {
+) -> Result<SetReestimateResult> {
+    let context = NodeSetContext::new(phylo, model, nodes, machines)?;
+    let Some((logl, masks)) = viterbi(&context, model) else {
         bail!(
             AncestralAlignment,
-            "no valid re-estimation path for node {node}"
+            "no valid re-estimation path for nodes {nodes:?}"
         );
     };
-
-    let mapping = mapping_from_presence(&has_char);
-    phylo.msa.update_ancestral_map(node, mapping.clone())?;
-    Ok(ReestimateResult { logl, mapping })
+    let n_columns = phylo.msa.len();
+    let mut mappings = Vec::with_capacity(nodes.len());
+    for (index, node) in nodes.iter().enumerate() {
+        let mut has_char = FixedBitSet::with_capacity(n_columns);
+        for (column, &mask) in masks.iter().enumerate() {
+            if mask & (1 << index) != 0 {
+                has_char.insert(column);
+            }
+        }
+        let new_mapping = mapping_from_presence(&has_char);
+        phylo.msa.update_ancestral_map(node, new_mapping.clone())?;
+        mappings.push((*node, new_mapping));
+    }
+    Ok(SetReestimateResult { logl, mappings })
 }
 
 #[cfg(test)]
@@ -1488,5 +1935,384 @@ mod private_tests {
         check_root_equals_clean_logl(&alifritz_len, rows);
         check_root_equals_clean_logl(&mixed_frag_root, rows);
         check_root_equals_clean_logl(&mixed_len_root, rows);
+    }
+
+    // ---- joint (multi-node) re-estimation ---------------------------------
+
+    /// Edges incident to `nodes`, as `(parent, child)` pairs, deduplicated by
+    /// child (the edge key).
+    fn set_edges<AA: AncestralAlignment>(
+        phylo: &PhyloInfo<AA>,
+        nodes: &[NodeIdx],
+    ) -> Vec<(NodeIdx, NodeIdx)> {
+        let tree = &phylo.tree;
+        let mut children: Vec<NodeIdx> = Vec::new();
+        for node in nodes {
+            if node != &tree.root && !children.contains(node) {
+                children.push(*node);
+            }
+            for child in tree.children(node) {
+                if !children.contains(child) {
+                    children.push(*child);
+                }
+            }
+        }
+        children
+            .into_iter()
+            .map(|child| (tree.parent(&child).expect("edge child has a parent"), child))
+            .collect()
+    }
+
+    /// Generalised Dollo check: the present nodes of `nodes ∪ N(nodes)` must form
+    /// a single connected component in each column.
+    fn is_dollo_feasible_set<AA: AncestralAlignment>(
+        phylo: &PhyloInfo<AA>,
+        nodes: &[NodeIdx],
+        assignments: &[FixedBitSet],
+    ) -> bool {
+        let edges = set_edges(phylo, nodes);
+        let mut local: Vec<NodeIdx> = nodes.to_vec();
+        for (parent, child) in &edges {
+            for node in [*parent, *child] {
+                if !local.contains(&node) {
+                    local.push(node);
+                }
+            }
+        }
+        let local_edges: Vec<(usize, usize)> = edges
+            .iter()
+            .map(|(parent, child)| {
+                (
+                    local.iter().position(|n| n == parent).unwrap(),
+                    local.iter().position(|n| n == child).unwrap(),
+                )
+            })
+            .collect();
+        let mut adjacency = vec![0u64; local.len()];
+        for &(parent, child) in &local_edges {
+            adjacency[parent] |= 1u64 << child;
+            adjacency[child] |= 1u64 << parent;
+        }
+        for site in 0..phylo.msa.len() {
+            let mut present = 0u64;
+            for (index, node) in local.iter().enumerate() {
+                let has_char = match nodes.iter().position(|n| n == node) {
+                    Some(variable) => assignments[variable].contains(site),
+                    None => crate::transducer::indel_cost::mapping(phylo, node)[site].is_some(),
+                };
+                if has_char {
+                    present |= 1u64 << index;
+                }
+            }
+            if present != 0 && !present_is_connected(present, &adjacency) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The set objective of `nodes` for the given assignments, recomputed from
+    /// scratch from the public model API and the current MSA.
+    fn set_objective<AA: AncestralAlignment>(
+        phylo: &PhyloInfo<AA>,
+        model: &impl Transducer,
+        nodes: &[NodeIdx],
+        assignments: &[FixedBitSet],
+        accum: Accum,
+    ) -> f64 {
+        let tree = &phylo.tree;
+        let mappings: Vec<Mapping> = assignments.iter().map(mapping_from_presence).collect();
+        let mut total = 0.0;
+        for (index, node) in nodes.iter().enumerate() {
+            if node == &tree.root {
+                total += model.root_ln_prior(&mappings[index]);
+            }
+            total -= tree.children(node).len() as f64 * model.parent_ln_prior(&mappings[index]);
+        }
+        for (parent, child) in set_edges(phylo, nodes) {
+            let parent_mapping = nodes
+                .iter()
+                .position(|node| node == &parent)
+                .map(|index| &mappings[index])
+                .unwrap_or_else(|| crate::transducer::indel_cost::mapping(phylo, &parent));
+            let child_mapping = nodes
+                .iter()
+                .position(|node| node == &child)
+                .map(|index| &mappings[index])
+                .unwrap_or_else(|| crate::transducer::indel_cost::mapping(phylo, &child));
+            let columns: Vec<PairState> = parent_mapping
+                .iter()
+                .zip(child_mapping)
+                .filter_map(|(parent, child)| {
+                    PairState::from_presence(parent.is_some(), child.is_some())
+                })
+                .collect();
+            total += ln_path_score(&model.edge_machine(tree.node(&child).blen), &columns, accum);
+        }
+        total
+    }
+
+    /// Exhaustively searches all joint presence assignments of `nodes`.
+    fn brute_force_set<AA: AncestralAlignment>(
+        phylo: &PhyloInfo<AA>,
+        model: &impl Transducer,
+        nodes: &[NodeIdx],
+    ) -> (f64, Vec<Mapping>, usize) {
+        let n_columns = phylo.msa.len();
+        let n_nodes = nodes.len();
+        assert!(
+            n_nodes * n_columns < 32,
+            "joint brute force is only used on short alignments"
+        );
+        let mut best_logl = f64::NEG_INFINITY;
+        let mut best = vec![FixedBitSet::with_capacity(n_columns); n_nodes];
+        let mut n_optimal = 0usize;
+        for combo in 0..(1u64 << (n_nodes * n_columns)) {
+            let mut assignments = Vec::with_capacity(n_nodes);
+            for node_index in 0..n_nodes {
+                let mut bits = FixedBitSet::with_capacity(n_columns);
+                for site in 0..n_columns {
+                    if (combo >> (node_index * n_columns + site)) & 1 == 1 {
+                        bits.insert(site);
+                    }
+                }
+                assignments.push(bits);
+            }
+            if !is_dollo_feasible_set(phylo, nodes, &assignments) {
+                continue;
+            }
+            let logl = set_objective(phylo, model, nodes, &assignments, Accum::Viterbi);
+            if logl > best_logl + 1e-9 {
+                best_logl = logl;
+                best = assignments;
+                n_optimal = 1;
+            } else if (logl - best_logl).abs() <= 1e-9 {
+                n_optimal += 1;
+            }
+        }
+        (
+            best_logl,
+            best.iter().map(mapping_from_presence).collect(),
+            n_optimal,
+        )
+    }
+
+    /// Checks one joint DP-vs-brute-force case for the adjacent pair
+    /// `(v1_id, v2_id)`.
+    fn check_pair(model: impl Transducer, phylo: PhyloInfo<MASA>, v1_id: &str, v2_id: &str) {
+        let v1 = phylo.tree.by_id(v1_id).idx;
+        let v2 = phylo.tree.by_id(v2_id).idx;
+        assert_eq!(phylo.tree.parent(&v2), Some(v1));
+        let nodes = [v1, v2];
+        let (brute_logl, brute_mappings, n_optimal) = brute_force_set(&phylo, &model, &nodes);
+
+        let original: Vec<FixedBitSet> = nodes
+            .iter()
+            .map(|node| bitset_from_mapping(phylo.msa.ancestral_map(node)))
+            .collect();
+        let input_feasible = is_dollo_feasible_set(&phylo, &nodes, &original);
+        let initial_logl = set_objective(&phylo, &model, &nodes, &original, Accum::Viterbi);
+
+        let mut reestimated = phylo.clone();
+        let result = reestimate_pair(&mut reestimated, &model, &v1, &v2).unwrap();
+        assert_relative_eq!(result.logl, brute_logl, epsilon = 1e-8);
+
+        let result_assignments: Vec<FixedBitSet> = result
+            .mappings
+            .iter()
+            .map(|(_, mapping)| bitset_from_mapping(mapping))
+            .collect();
+        assert!(
+            is_dollo_feasible_set(&reestimated, &nodes, &result_assignments),
+            "joint DP assignment violates Dollo"
+        );
+        // The DP maximum equals the Forward objective of the updated alignment.
+        assert_relative_eq!(
+            result.logl,
+            set_objective(
+                &reestimated,
+                &model,
+                &nodes,
+                &result_assignments,
+                Accum::Forward
+            ),
+            epsilon = 1e-8
+        );
+        for (node, mapping) in &result.mappings {
+            assert_eq!(reestimated.msa.ancestral_map(node), mapping);
+        }
+        assert!(
+            !input_feasible || initial_logl <= brute_logl + 1e-8,
+            "brute-force optimum {brute_logl} is worse than the feasible initial assignment \
+             {initial_logl}"
+        );
+        if n_optimal == 1 {
+            let result_mappings: Vec<Mapping> = result
+                .mappings
+                .iter()
+                .map(|(_, mapping)| mapping.clone())
+                .collect();
+            assert_eq!(
+                result_mappings, brute_mappings,
+                "unique joint optimum but DP argmax differs from brute-force argmax"
+            );
+        }
+    }
+
+    #[test]
+    fn reestimate_pair_matches_brute_force_tkf92() {
+        check_pair(MyTKFTransducer::default(), caterpillar_phylo(), "I2", "I1");
+        check_pair(MyTKFTransducer::default(), cherry_phylo(), "R", "I");
+    }
+
+    #[test]
+    fn reestimate_pair_matches_brute_force_alifritz() {
+        check_pair(alifritz(), caterpillar_phylo(), "I2", "I1");
+        check_pair(alifritz_seq_len(), caterpillar_phylo(), "I2", "I1");
+        check_pair(
+            Tkf92Alifritz::<FragmentAwarePrior, SeqLenPrior>::default(),
+            caterpillar_phylo(),
+            "I2",
+            "I1",
+        );
+    }
+
+    #[test]
+    fn pair_reestimation_does_not_decrease_the_total_logl_and_is_idempotent() {
+        let model = MyTKFTransducer::default();
+        let mut cost = TransducerIndelCostBuilder::new(model.clone(), caterpillar_phylo()).build();
+        let before = cost.logl();
+        let v1 = cost.phylo().tree.by_id("I2").idx;
+        let v2 = cost.phylo().tree.by_id("I1").idx;
+
+        let first = cost.reestimate_pair(&v1, &v2).unwrap();
+        let after = cost.logl();
+        assert!(
+            after >= before - 1e-9,
+            "joint re-estimation decreased the total logl: {before} -> {after}"
+        );
+        // The cached cost agrees with a fresh cost on the updated alignment.
+        let fresh = TransducerIndelCostBuilder::new(model, cost.phylo().clone()).build();
+        assert_relative_eq!(after, fresh.logl(), epsilon = 1e-10);
+
+        let second = cost.reestimate_pair(&v1, &v2).unwrap();
+        assert_relative_eq!(second.logl, first.logl, epsilon = 1e-9);
+        assert_eq!(second.mappings, first.mappings);
+    }
+
+    #[test]
+    fn joint_pair_reestimation_is_at_least_as_good_as_alternating() {
+        let model = MyTKFTransducer::default();
+        let base = caterpillar_phylo();
+        let v1 = base.tree.by_id("I2").idx;
+        let v2 = base.tree.by_id("I1").idx;
+        let nodes = [v1, v2];
+        let assignments = |phylo: &PhyloInfo<MASA>| -> Vec<FixedBitSet> {
+            nodes
+                .iter()
+                .map(|node| bitset_from_mapping(phylo.msa.ancestral_map(node)))
+                .collect()
+        };
+
+        let mut alternating = base.clone();
+        reestimate_node(&mut alternating, &model, &v2).unwrap();
+        reestimate_node(&mut alternating, &model, &v1).unwrap();
+        let alternating_logl = set_objective(
+            &alternating,
+            &model,
+            &nodes,
+            &assignments(&alternating),
+            Accum::Forward,
+        );
+
+        let mut joint = base;
+        let result = reestimate_pair(&mut joint, &model, &v1, &v2).unwrap();
+        assert!(
+            result.logl >= alternating_logl - 1e-9,
+            "joint optimum {} is worse than alternating {alternating_logl}",
+            result.logl
+        );
+        assert_relative_eq!(
+            result.logl,
+            set_objective(&joint, &model, &nodes, &assignments(&joint), Accum::Forward),
+            epsilon = 1e-8
+        );
+    }
+
+    /// The caterpillar alignment with every column repeated `repeats` times.
+    fn repeated_caterpillar(repeats: usize) -> PhyloInfo<MASA> {
+        let tree = tree!("(((A:1.0,B:1.0)I1:1.0,C:1.0)I2:1.0,D:1.0)R;");
+        let rows: [(&str, &[u8]); 7] = [
+            ("R", b"-AA-"),
+            ("I2", b"AAAA"),
+            ("I1", b"AAAA"),
+            ("A", b"A-A-"),
+            ("B", b"-AA-"),
+            ("C", b"AA--"),
+            ("D", b"-A-A"),
+        ];
+        let seqs = Sequences::new_unchecked(
+            rows.iter()
+                .map(|(id, row)| record!(*id, &row.repeat(repeats)))
+                .collect(),
+        );
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        PhyloInfo { msa, tree }
+    }
+
+    fn check_long_pair<T: Transducer>(model: &T, repeats: usize) {
+        let phylo = repeated_caterpillar(repeats);
+        let v1 = phylo.tree.by_id("I2").idx;
+        let v2 = phylo.tree.by_id("I1").idx;
+        let nodes = [v1, v2];
+        let mut cost = TransducerIndelCostBuilder::new(model.clone(), phylo).build();
+        let before = cost.logl();
+        let result = cost.reestimate_pair(&v1, &v2).unwrap();
+        let after = cost.logl();
+        assert!(
+            after >= before - 1e-9,
+            "joint re-estimation decreased the total logl on {repeats} repeats: \
+             {before} -> {after}"
+        );
+        let fresh = TransducerIndelCostBuilder::new(model.clone(), cost.phylo().clone()).build();
+        assert_relative_eq!(after, fresh.logl(), epsilon = 1e-10);
+        let assignments: Vec<FixedBitSet> = result
+            .mappings
+            .iter()
+            .map(|(_, mapping)| bitset_from_mapping(mapping))
+            .collect();
+        assert_relative_eq!(
+            result.logl,
+            set_objective(cost.phylo(), model, &nodes, &assignments, Accum::Forward),
+            epsilon = 1e-8
+        );
+    }
+
+    #[test]
+    fn pair_reestimation_on_longer_alignments() {
+        check_long_pair(&MyTKFTransducer::default(), 10);
+        check_long_pair(&MyTKFTransducer::default(), 100);
+        check_long_pair(&alifritz(), 50);
+        check_long_pair(&alifritz_seq_len(), 50);
+    }
+
+    /// The fixed neighbours only change presence a few times, so the DP has
+    /// multi-column blocks whose repeated transitions and prior increments must
+    /// match the column-wise brute force exactly.
+    #[test]
+    fn reestimate_pair_with_multi_column_blocks_matches_brute_force() {
+        let tree = tree!("((A:1.0,B:1.0)I:1.0,C:1.0)R;");
+        let seqs = Sequences::new_unchecked(vec![
+            record!("R", b"AAA---AA"),
+            record!("I", b"AAA---AA"),
+            record!("A", b"A-----A-"),
+            record!("B", b"-A----A-"),
+            record!("C", b"A-------"),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        let phylo = PhyloInfo { msa, tree };
+        check_pair(MyTKFTransducer::default(), phylo.clone(), "R", "I");
+        check_pair(alifritz(), phylo.clone(), "R", "I");
+        check_pair(alifritz_seq_len(), phylo, "R", "I");
     }
 }
