@@ -476,15 +476,21 @@ fn reestimate_with_machines<T: Transducer, AA: AncestralAlignment>(
 #[cfg(test)]
 #[cfg_attr(coverage, coverage(off))]
 mod private_tests {
+    use std::path::Path;
+
     use approx::assert_relative_eq;
+    use rstest::rstest;
 
     use super::*;
     use crate::alignment::{Alignment, Sequences, MASA};
+    use crate::phylo_info::PhyloInfoBuilder;
     use crate::tkf_model::transducer::{
-        FragmentAwarePrior, FragmentLengthPrior, MyTKFTransducer, SeqLenPrior, Tkf92Alifritz,
+        AlifritzMachine, FragmentAwarePrior, FragmentLengthPrior, InsertOnlyMachine,
+        MyTKFTransducer, SeqLenPrior, Tkf92Alifritz, ZeroPrior,
     };
-    use crate::transducer::Transducer;
-    use crate::transducer::{ln_path_score, Accum};
+    use crate::transducer::{
+        ln_path_score, Accum, ComposedTransducer, PairState, Transducer, TransducerIndelCostBuilder,
+    };
     use crate::{record_wo_desc as record, tree};
 
     /// Alifritz machine with the fragment-aware priors.
@@ -495,6 +501,67 @@ mod private_tests {
     /// Alifritz machine with the marginal sequence-length priors.
     fn alifritz_seq_len(params: &[f64]) -> Tkf92Alifritz<SeqLenPrior, SeqLenPrior> {
         Tkf92Alifritz::with_priors(SeqLenPrior, SeqLenPrior, params)
+    }
+
+    fn edge_columns(phylo: &PhyloInfo<MASA>, parent: &NodeIdx, child: &NodeIdx) -> Vec<PairState> {
+        use crate::transducer::indel_cost::mapping;
+        mapping(phylo, parent)
+            .iter()
+            .zip(mapping(phylo, child))
+            .filter_map(|(parent, child)| {
+                PairState::from_presence(parent.is_some(), child.is_some())
+            })
+            .collect()
+    }
+
+    /// The node-local objective the re-estimation DP maximises, recomputed from
+    /// scratch from the (public) model API and the current MSA.
+    fn clean_objective<T: Transducer>(model: &T, phylo: &PhyloInfo<MASA>, node: &NodeIdx) -> f64 {
+        let tree = &phylo.tree;
+        let node_mapping = crate::transducer::indel_cost::mapping(phylo, node);
+        let mut total = 0.0;
+        if node == &tree.root {
+            total += model.root_ln_prior(node_mapping);
+        }
+        let children = tree.children(node);
+        total -= children.len() as f64 * model.parent_ln_prior(node_mapping);
+        if let Some(parent) = tree.parent(node) {
+            let columns = edge_columns(phylo, &parent, node);
+            total += ln_path_score(
+                &model.edge_machine(tree.node(node).blen),
+                &columns,
+                Accum::Forward,
+            );
+        }
+        for child in children {
+            let columns = edge_columns(phylo, node, child);
+            total += ln_path_score(
+                &model.edge_machine(tree.node(child).blen),
+                &columns,
+                Accum::Forward,
+            );
+        }
+        total
+    }
+
+    fn check_clean_objective(model: &impl Transducer, mut phylo: PhyloInfo<MASA>) {
+        let nodes: Vec<NodeIdx> = phylo
+            .tree
+            .postorder()
+            .iter()
+            .copied()
+            .filter(|node| matches!(node, NodeIdx::Internal(_)))
+            .collect();
+        for node in nodes {
+            let old = clean_objective(model, &phylo, &node);
+            let result = reestimate_node(&mut phylo, model, &node).unwrap();
+            let new = clean_objective(model, &phylo, &node);
+            assert_relative_eq!(result.logl, new, epsilon = 1e-8);
+            assert!(
+                new >= old - 1e-9,
+                "re-estimation decreased the objective at {node}: {old} -> {new}"
+            );
+        }
     }
 
     fn cherry_phylo() -> PhyloInfo<MASA> {
@@ -688,7 +755,7 @@ mod private_tests {
     }
 
     fn load_precalculated_brute_force_maxes(
-        file_path: &std::path::Path,
+        file_path: &Path,
         iteration_info: &mut Vec<IterationInfo>,
     ) {
         let contents = match std::fs::read_to_string(file_path) {
@@ -914,8 +981,6 @@ mod private_tests {
 
     #[test]
     fn reestimating_a_node_does_not_decrease_the_total_logl_and_is_idempotent() {
-        use crate::transducer::TransducerIndelCostBuilder;
-
         let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let mut cost = TransducerIndelCostBuilder::new(model, cherry_phylo()).build();
         let before = cost.logl();
@@ -937,8 +1002,6 @@ mod private_tests {
     /// re-estimating the root must not leave a stale cached prior behind.
     #[test]
     fn reestimating_the_root_keeps_the_cached_logl_consistent() {
-        use crate::transducer::TransducerIndelCostBuilder;
-
         let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let mut cost = TransducerIndelCostBuilder::new(model.clone(), cherry_phylo()).build();
         let before_mapping = cost
@@ -969,10 +1032,6 @@ mod private_tests {
     /// re-estimated with the DP and cross-checked against the brute force.
     #[test]
     fn simulated_msas_match_brute_force() {
-        use std::path::Path;
-
-        use crate::phylo_info::PhyloInfoBuilder;
-
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/transducer/simulated");
         let mut n_datasets = 0usize;
         let mut n_nodes = 0usize;
@@ -1356,5 +1415,71 @@ mod private_tests {
             total_columns as f64 / n_datasets as f64,
             started.elapsed().as_secs_f64()
         );
+    }
+
+    #[test]
+    fn dp_value_matches_clean_objective() {
+        check_clean_objective(&MyTKFTransducer::new(&[1.0, 1.1, 0.5]), cherry_phylo());
+        check_clean_objective(&MyTKFTransducer::new(&[1.0, 1.1, 0.5]), caterpillar_phylo());
+        check_clean_objective(&alifritz(&[1.0, 1.1, 0.5]), cherry_phylo());
+        check_clean_objective(&alifritz(&[1.0, 1.1, 0.5]), caterpillar_phylo());
+        check_clean_objective(&alifritz_seq_len(&[1.0, 1.1, 0.5]), caterpillar_phylo());
+    }
+
+    /// With the re-estimated node at the root of a cherry, every edge of the
+    /// tree is incident to it, so the node-local DP objective is the whole-tree
+    /// log-likelihood (including any root prior and per-child parent normaliser)
+    /// and must equal a clean cost built from the updated alignment.
+    fn check_root_equals_clean_logl<T: Transducer>(model: &T, rows: (&[u8], &[u8], &[u8])) {
+        let (root_row, a_row, b_row) = rows;
+        let tree = tree!("(A:1.0,B:1.0)I;");
+        let seqs = Sequences::new_unchecked(vec![
+            record!("I", root_row),
+            record!("A", a_row),
+            record!("B", b_row),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        let mut phylo = PhyloInfo { msa, tree };
+
+        let node = phylo.tree.root;
+        let result = reestimate_node(&mut phylo, model, &node).unwrap();
+        let cost = TransducerIndelCostBuilder::new(model.clone(), phylo).build();
+        assert_relative_eq!(result.logl, cost.logl(), epsilon = 1e-8);
+    }
+
+    #[rstest]
+    #[case::baseline(b"AAAA", b"A-A-", b"-AA-")]
+    #[case::fragmented(b"A-A-A-A-", b"A-A-----", b"A-A-A-A-")]
+    #[case::runs(b"-AAAA---AA-", b"-AA-----A--", b"--AA---AA--")]
+    #[case::empty_leaf(b"AAAA", b"----", b"-AA-")]
+    // Deletion on `A` immediately followed by an insertion on `A` (D -> I),
+    // so the eta correction is exercised on that edge.
+    #[case::deletion_then_insertion(b"AAAA----", b"AA----AA", b"----AA--")]
+    fn dp_value_equals_clean_logl_for_root_of_cherry(
+        #[case] root_row: &[u8],
+        #[case] a_row: &[u8],
+        #[case] b_row: &[u8],
+    ) {
+        let params = [1.0, 1.1, 0.5];
+        let plain = MyTKFTransducer::new(&params);
+        let no_priors =
+            ComposedTransducer::compose(InsertOnlyMachine, ZeroPrior, ZeroPrior, &params);
+        let seq_len =
+            ComposedTransducer::compose(InsertOnlyMachine, SeqLenPrior, SeqLenPrior, &params);
+        let alifritz_frag = alifritz(&params);
+        let alifritz_len = alifritz_seq_len(&params);
+        let mixed_frag_root =
+            ComposedTransducer::compose(AlifritzMachine, FragmentAwarePrior, SeqLenPrior, &params);
+        let mixed_len_root =
+            ComposedTransducer::compose(AlifritzMachine, SeqLenPrior, FragmentLengthPrior, &params);
+
+        let rows = (root_row, a_row, b_row);
+        check_root_equals_clean_logl(&plain, rows);
+        check_root_equals_clean_logl(&no_priors, rows);
+        check_root_equals_clean_logl(&seq_len, rows);
+        check_root_equals_clean_logl(&alifritz_frag, rows);
+        check_root_equals_clean_logl(&alifritz_len, rows);
+        check_root_equals_clean_logl(&mixed_frag_root, rows);
+        check_root_equals_clean_logl(&mixed_len_root, rows);
     }
 }

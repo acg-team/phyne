@@ -23,11 +23,13 @@ use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::FreqVector;
 use crate::transducer::{
-    ln_path_score, Accum, EdgeMachine, PairState, ReestimateResult, Transducer, TransducerParams,
+    ln_path_score, Accum, EdgeMachine, PairState, ReestimateResult, Reestimator, Transducer,
+    TransducerParams,
 };
 use crate::tree::NodeIdx;
 use crate::tree::NodeIdx::{Internal, Leaf};
 use crate::tree::Tree;
+use crate::Result;
 
 lazy_static! {
     static ref DUMMY_FREQS: DVector<f64> = DVector::<f64>::zeros(0);
@@ -202,8 +204,8 @@ impl<T: Transducer, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
     /// incident edges (root prior plus the edges to the parent and children),
     /// not the full tree log-likelihood. The MSA is updated in place and the
     /// per-edge cache is invalidated.
-    pub fn reestimate_node(&mut self, node: &NodeIdx) -> crate::Result<ReestimateResult> {
-        crate::transducer::reestimate::Reestimator::new(self).reestimate(node)
+    pub fn reestimate_node(&mut self, node: &NodeIdx) -> Result<ReestimateResult> {
+        Reestimator::new(self).reestimate(node)
     }
 }
 
