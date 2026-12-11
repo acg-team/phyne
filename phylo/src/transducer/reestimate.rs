@@ -1,4 +1,4 @@
-//! Single-node ancestral-sequence re-estimation under a [`TransducerModel`].
+//! Single-node ancestral-sequence re-estimation under a [`Transducer`].
 //!
 //! Given a node `v` whose neighbours are fixed, the objective is the product of
 //! the conditional edge probabilities of every edge incident to `v`:
@@ -21,7 +21,7 @@ use fixedbitset::FixedBitSet;
 
 use crate::alignment::{AncestralAlignment, Mapping};
 use crate::phylo_info::PhyloInfo;
-use crate::transducer::{EdgeMachine, NodePrior, PairState, TransducerIndelCost, TransducerModel};
+use crate::transducer::{EdgeMachine, PairState, Transducer, TransducerIndelCost};
 use crate::tree::NodeIdx;
 use crate::{bail, Result};
 
@@ -49,11 +49,9 @@ struct IncidentEdge {
     machine: EdgeMachine,
 }
 
-/// Per-context weight of a character, as reported by `prior`.
-fn prior_increments(prior: &impl NodePrior, params: &[f64]) -> Vec<f64> {
-    (0..1 << prior.context_bits())
-        .map(|context| prior.increment(context, params))
-        .collect()
+/// Per-context weight of a character, from the model's increment wrapper.
+fn prior_increments(context_bits: usize, increment: impl Fn(usize) -> f64) -> Vec<f64> {
+    (0..1 << context_bits).map(increment).collect()
 }
 
 /// Everything about the local neighbourhood of the node being re-estimated that
@@ -82,7 +80,7 @@ struct NodeContext<'a> {
 }
 
 impl<'a> NodeContext<'a> {
-    fn new<T: TransducerModel, AA: AncestralAlignment>(
+    fn new<T: Transducer, AA: AncestralAlignment>(
         phylo: &'a PhyloInfo<AA>,
         model: &T,
         node: &NodeIdx,
@@ -142,16 +140,16 @@ impl<'a> NodeContext<'a> {
         let k_children = tree.children(node).len();
         let root_prior_scale = if is_root { 1.0 } else { 0.0 };
         let parent_prior_scale = -(k_children as f64);
-        let root_prior = model.root_prior();
-        let parent_prior = model.parent_prior();
-        let params = model.params();
-        let potential_base = root_prior_scale * root_prior.base(params)
-            + parent_prior_scale * parent_prior.base(params);
+        let potential_base =
+            root_prior_scale * model.root_base() + parent_prior_scale * model.parent_base();
         // Cache the per-character prior weights: they depend only on the model
         // parameters and the persistent context, so they are computed once per
         // re-estimation instead of once per DP transition.
-        let root_prior_increment = prior_increments(root_prior, params);
-        let parent_prior_increment = prior_increments(parent_prior, params);
+        let root_prior_increment =
+            prior_increments(model.root_context_bits(), |ctx| model.root_increment(ctx));
+        let parent_prior_increment = prior_increments(model.parent_context_bits(), |ctx| {
+            model.parent_increment(ctx)
+        });
 
         Ok(Self {
             edges,
@@ -235,7 +233,7 @@ struct Step<'a> {
     v_has_char: bool,
 }
 
-fn transition<T: TransducerModel>(
+fn transition<T: Transducer>(
     context: &NodeContext<'_>,
     space: &StateSpace,
     model: &T,
@@ -270,12 +268,8 @@ fn transition<T: TransducerModel>(
         score += context.root_prior_scale * context.root_prior_increment[step.prev_root_ctx];
         score += context.parent_prior_scale * context.parent_prior_increment[step.prev_parent_ctx];
     }
-    let next_root_ctx = model
-        .root_prior()
-        .next_context(step.prev_root_ctx, step.v_has_char);
-    let next_parent_ctx = model
-        .parent_prior()
-        .next_context(step.prev_parent_ctx, step.v_has_char);
+    let next_root_ctx = model.root_next_context(step.prev_root_ctx, step.v_has_char);
+    let next_parent_ctx = model.parent_next_context(step.prev_parent_ctx, step.v_has_char);
     Some((
         score,
         space.encode(&new_machine_states, next_root_ctx, next_parent_ctx),
@@ -283,7 +277,7 @@ fn transition<T: TransducerModel>(
 }
 
 /// Runs one Viterbi column, filling `next` and the backpointers for `site`.
-fn viterbi_step<T: TransducerModel>(
+fn viterbi_step<T: Transducer>(
     context: &NodeContext<'_>,
     space: &StateSpace,
     model: &T,
@@ -370,7 +364,7 @@ fn backtrack(
 
 /// Runs the Viterbi DP over all columns, returning the best score and `v`'s
 /// presence bit per column.
-fn viterbi<T: TransducerModel>(
+fn viterbi<T: Transducer>(
     context: &NodeContext<'_>,
     space: &StateSpace,
     model: &T,
@@ -410,7 +404,7 @@ fn mapping_from_presence(has_char: &FixedBitSet) -> Mapping {
 ///
 /// Only used by the tests; the cost re-estimation path reuses its machine cache.
 #[cfg(test)]
-pub(crate) fn reestimate_node<T: TransducerModel, AA: AncestralAlignment>(
+pub(crate) fn reestimate_node<T: Transducer, AA: AncestralAlignment>(
     phylo: &mut PhyloInfo<AA>,
     model: &T,
     node: &NodeIdx,
@@ -423,11 +417,11 @@ pub(crate) fn reestimate_node<T: TransducerModel, AA: AncestralAlignment>(
 /// `EdgeSeqsReestimator`).
 ///
 /// [`TransducerIndelCost`]: crate::transducer::TransducerIndelCost
-pub struct Reestimator<'a, T: TransducerModel, AA: AncestralAlignment> {
+pub struct Reestimator<'a, T: Transducer, AA: AncestralAlignment> {
     cost: &'a mut TransducerIndelCost<T, AA>,
 }
 
-impl<'a, T: TransducerModel, AA: AncestralAlignment> Reestimator<'a, T, AA> {
+impl<'a, T: Transducer, AA: AncestralAlignment> Reestimator<'a, T, AA> {
     /// Creates a re-estimator for the given cost.
     pub fn new(cost: &'a mut TransducerIndelCost<T, AA>) -> Self {
         Self { cost }
@@ -450,7 +444,7 @@ impl<'a, T: TransducerModel, AA: AncestralAlignment> Reestimator<'a, T, AA> {
 /// Re-estimation core: like [`reestimate_node`], but reuses the given
 /// `(node, machine)` pairs. A pair applies to the edge whose branch length
 /// belongs to the keyed node.
-fn reestimate_with_machines<T: TransducerModel, AA: AncestralAlignment>(
+fn reestimate_with_machines<T: Transducer, AA: AncestralAlignment>(
     phylo: &mut PhyloInfo<AA>,
     model: &T,
     node: &NodeIdx,
@@ -458,15 +452,11 @@ fn reestimate_with_machines<T: TransducerModel, AA: AncestralAlignment>(
 ) -> Result<ReestimateResult> {
     let context = NodeContext::new(phylo, model, node, machines)?;
     let root_bits = if context.is_root {
-        model.root_prior().context_bits()
+        model.root_context_bits()
     } else {
         0
     };
-    let space = StateSpace::new(
-        context.n_edges(),
-        root_bits,
-        model.parent_prior().context_bits(),
-    );
+    let space = StateSpace::new(context.n_edges(), root_bits, model.parent_context_bits());
     let Some((logl, has_char)) = viterbi(&context, &space, model, phylo.msa.len()) else {
         bail!(
             AncestralAlignment,
@@ -487,29 +477,20 @@ mod private_tests {
     use super::*;
     use crate::alignment::{Alignment, Sequences, MASA};
     use crate::tkf_model::transducer::{
-        AlifritzMachine, FragmentAwarePrior, FragmentLengthPrior, MyTKFTransducer, SeqLenPrior,
-        TKF92Transducer,
+        FragmentAwarePrior, FragmentLengthPrior, MyTKFTransducer, SeqLenPrior, Tkf92Alifritz,
     };
+    use crate::transducer::Transducer;
     use crate::transducer::{ln_path_score, Accum};
     use crate::{record_wo_desc as record, tree};
 
     /// Alifritz machine with the fragment-aware priors.
-    fn alifritz(
-        params: &[f64],
-    ) -> TKF92Transducer<AlifritzMachine, FragmentAwarePrior, FragmentLengthPrior> {
-        TKF92Transducer::compose(
-            AlifritzMachine,
-            FragmentAwarePrior,
-            FragmentLengthPrior,
-            params,
-        )
+    fn alifritz(params: &[f64]) -> Tkf92Alifritz<FragmentAwarePrior, FragmentLengthPrior> {
+        Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, params)
     }
 
     /// Alifritz machine with the marginal sequence-length priors.
-    fn alifritz_seq_len(
-        params: &[f64],
-    ) -> TKF92Transducer<AlifritzMachine, SeqLenPrior, SeqLenPrior> {
-        TKF92Transducer::compose(AlifritzMachine, SeqLenPrior, SeqLenPrior, params)
+    fn alifritz_seq_len(params: &[f64]) -> Tkf92Alifritz<SeqLenPrior, SeqLenPrior> {
+        Tkf92Alifritz::with_priors(SeqLenPrior, SeqLenPrior, params)
     }
 
     fn cherry_phylo() -> PhyloInfo<MASA> {
@@ -614,7 +595,7 @@ mod private_tests {
 
     fn brute_force_objective<AA: AncestralAlignment>(
         phylo: &PhyloInfo<AA>,
-        model: &impl TransducerModel,
+        model: &impl Transducer,
         node: &NodeIdx,
         assignment: &FixedBitSet,
         presence: &[(NodeIdx, FixedBitSet)],
@@ -624,10 +605,10 @@ mod private_tests {
         let mapping = mapping_from_presence(assignment);
         let mut total = 0.0;
         if is_root {
-            total += model.root_prior().ln_prior(&mapping, model.params());
+            total += model.root_ln_prior(&mapping);
         }
         let k_children = tree.children(node).len();
-        total -= (k_children as f64) * model.parent_prior().ln_prior(&mapping, model.params());
+        total -= (k_children as f64) * model.parent_ln_prior(&mapping);
 
         let mut edges = Vec::with_capacity(tree.children(node).len() + usize::from(!is_root));
         if !is_root {
@@ -665,7 +646,7 @@ mod private_tests {
 
     fn brute_force<AA: AncestralAlignment>(
         phylo: &PhyloInfo<AA>,
-        model: &impl TransducerModel,
+        model: &impl Transducer,
         node: &NodeIdx,
     ) -> (f64, Mapping, usize) {
         let n_columns = phylo.msa.len();
@@ -766,7 +747,7 @@ mod private_tests {
         iteration_info: &[IterationInfo],
         precalculated_file: &std::path::Path,
         phylo: &PhyloInfo<MASA>,
-        model: &impl TransducerModel,
+        model: &impl Transducer,
         node: &NodeIdx,
     ) -> f64 {
         if iteration < iteration_info.len() {
@@ -796,7 +777,7 @@ mod private_tests {
         }
     }
 
-    fn check(model: impl TransducerModel, phylo: PhyloInfo<MASA>, node_id: &str) {
+    fn check(model: impl Transducer, phylo: PhyloInfo<MASA>, node_id: &str) {
         let node = phylo.tree.by_id(node_id).idx;
         let _ = check_node(model, phylo, node);
     }
@@ -811,11 +792,7 @@ mod private_tests {
 
     /// Checks one DP-vs-brute-force case and reports whether the assignment /
     /// logl changed and whether the DP picked the same argmax as the brute force.
-    fn check_node(
-        model: impl TransducerModel,
-        phylo: PhyloInfo<MASA>,
-        node: NodeIdx,
-    ) -> CheckOutcome {
+    fn check_node(model: impl Transducer, phylo: PhyloInfo<MASA>, node: NodeIdx) -> CheckOutcome {
         let original_assignment = bitset_from_mapping(phylo.msa.ancestral_map(&node));
         let presence = neighbour_presence(&phylo, &node);
         let input_feasible = is_dollo_feasible(&original_assignment, &presence);
@@ -920,12 +897,7 @@ mod private_tests {
     #[test]
     fn reestimate_internal_node_matches_brute_force_mixed_priors() {
         check(
-            TKF92Transducer::compose(
-                AlifritzMachine,
-                FragmentAwarePrior,
-                SeqLenPrior,
-                &[1.0, 1.1, 0.5],
-            ),
+            Tkf92Alifritz::with_priors(FragmentAwarePrior, SeqLenPrior, &[1.0, 1.1, 0.5]),
             cherry_phylo(),
             "I",
         );
@@ -1234,7 +1206,7 @@ mod private_tests {
     /// Counts how often re-estimation changes the assignment/logl, using only
     /// the DP (cheap; no `2^n` brute force).
     fn count_changes(
-        model: impl TransducerModel,
+        model: impl Transducer,
         datasets: &[(std::path::PathBuf, std::path::PathBuf)],
     ) -> ChangeCounts {
         use crate::phylo_info::PhyloInfoBuilder;

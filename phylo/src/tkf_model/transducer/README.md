@@ -43,13 +43,13 @@ A branch is a conditionally-normalised pair HMM over a small state set:
 
 Two TKF92 [`PairMachine`] strategies live here:
 
-- `MyTKFTransducer` = `TKF92Transducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>`
+- `MyTKFTransducer` = `Tkf92Transducer<FragmentAwarePrior, ZeroPrior>`
   (`tkf92.rs`): direct per-site machine. Fragment factor `r`
   only on Insert; immortal-link factor `ln i1` per edge added to all starts;
   `eta` correction on `D→I`. Tuned so the per-edge product reproduces the
   integrated/whole-tree model (with a fragment-aware root prior and **no**
   per-edge normaliser).
-- `TKF92Transducer<AlifritzMachine, _, _>` (`tkf92_alifritz.rs`): built the way BAli-Phy builds
+- `Tkf92Alifritz<_, _>` (`tkf92_alifritz.rs`): built the way BAli-Phy builds
   its TKF transducer — a 7-state conditional transducer with silent states,
   `fragmentize(r)` then `remove_silent`. This machine re-charges the parent's
   fragment factors, so it needs the per-edge normaliser (§4).
@@ -96,7 +96,11 @@ proper `P(child|parent)`.
   root fragmentation; empty root `1−q`.
 - **SeqLen**: the marginal `logprob_of_seqlen(L)` (all fragmentations summed).
 
-Both are selected by the prior types passed to `TKF92Transducer::compose`:
+Both are selected by the prior values passed to `Tkf92Transducer::with_priors` /
+`Tkf92Alifritz::with_priors` (`MyTKFTransducer::new` for the plain preset). The
+presets are aliases of the generic
+[`ComposedTransducer`](crate::transducer::ComposedTransducer), which owns the
+parameters and hands them to the strategies on every call:
 `FragmentAwarePrior` / `FragmentLengthPrior` (fragment-aware) or `SeqLenPrior`
 (marginal). They are log-linear in `L` and `F` (#fragments):
 
@@ -267,10 +271,10 @@ pub trait RootPrior {
     fn ln_root_prior(&self, params: &[f64], fragments: &[usize]) -> f64; // default: forward
 }
 
-pub trait TransducerModel:
+pub trait Transducer:
     EdgeProbability + EdgeNormalizer + RootPrior + ModelParams + Clone + Display {}
 impl<T: EdgeProbability + EdgeNormalizer + RootPrior + ModelParams + Clone + Display>
-    TransducerModel for T {}
+    Transducer for T {}
 ```
 
 Composition:
@@ -285,9 +289,9 @@ likelihood and the re-estimation DP.
 
 Concrete models become thin compositions, e.g.:
 
-- `TKF92Transducer  = Composed<Tkf92DirectEdge,   NoNorm,           FragmentAwarePrior, Tkf92Params>`
-- `TKF92Transducer<AlifritzMachine, FragmentAwarePrior|SeqLenPrior, FragmentLengthPrior|SeqLenPrior>`
-- `MyTKFTransducer = TKF92Transducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>`
+- `Tkf92Transducer<FragmentAwarePrior, ZeroPrior>` (insertion-only machine)
+- `Tkf92Alifritz<FragmentAwarePrior|SeqLenPrior, FragmentLengthPrior|SeqLenPrior>`
+- `MyTKFTransducer` is an alias for the first of those
 
 `Machine` with arbitrary state counts already covers CID (extra boundary
 states), H20 and long-indel (extra states for non-geometric length

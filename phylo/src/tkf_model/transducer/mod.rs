@@ -1,11 +1,11 @@
-//! TKF indel models expressed as [`TransducerModel`](crate::transducer::TransducerModel)s.
+//! TKF indel models expressed as [`Transducer`](crate::transducer::Transducer)s.
 //!
 //! Each model builds a three-state (Match/Insert/Delete)
 //! [`EdgeMachine`](crate::transducer::EdgeMachine) for a branch length from its
 //! parameters.
 
-mod model;
-pub use model::*;
+mod params;
+pub use params::*;
 mod priors;
 pub use priors::*;
 mod tkf92;

@@ -17,7 +17,9 @@
 
 use std::fmt::Display;
 
-use crate::transducer::{EdgeMachine, PairMachine, PairState};
+use crate::transducer::{ComposedTransducer, EdgeMachine, NodePrior, PairMachine, PairState};
+
+use super::Tkf92Params;
 
 // States of the initial transducer (mirrors `get_TKF1_Transducer` in BAli-Phy).
 const START: usize = 0;
@@ -36,14 +38,33 @@ const N_INITIAL_STATES: usize = 7;
 pub struct AlifritzMachine;
 
 impl PairMachine for AlifritzMachine {
-    fn for_edge(&self, time: f64, params: &[f64]) -> EdgeMachine {
-        machine(time, params[0], params[1], params[2])
+    type Params = Tkf92Params;
+
+    fn for_edge(&self, time: f64, params: &Tkf92Params) -> EdgeMachine {
+        machine(time, params.lambda(), params.mu(), params.r())
     }
 }
 
 impl Display for AlifritzMachine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Alifritz machine")
+    }
+}
+
+/// TKF92 transducer built on the Alifritz (BAli-Phy-style) edge machine.
+///
+/// The machine is fixed; the root prior and the edge parent prior are chosen by
+/// the caller.
+pub type Tkf92Alifritz<R, P> = ComposedTransducer<AlifritzMachine, R, P, Tkf92Params>;
+
+impl<R, P> Tkf92Alifritz<R, P>
+where
+    R: NodePrior<Params = Tkf92Params>,
+    P: NodePrior<Params = Tkf92Params>,
+{
+    /// Composes the two priors and validates the parameters.
+    pub fn with_priors(root_prior: R, parent_prior: P, params: &[f64]) -> Self {
+        ComposedTransducer::compose(AlifritzMachine, root_prior, parent_prior, params)
     }
 }
 
@@ -138,19 +159,16 @@ mod private_tests {
     use approx::assert_relative_eq;
 
     use super::*;
+    use crate::tkf_model::transducer::tkf92::mapping_from_fragments;
     use crate::transducer::tkf::{
-        logprob_of_seqlen, FragmentAwarePrior, FragmentLengthPrior, SeqLenPrior, TKF92Transducer,
+        logprob_of_seqlen, FragmentAwarePrior, FragmentLengthPrior, SeqLenPrior,
     };
-    use crate::transducer::{mapping_from_fragments, NodePrior, TransducerModel};
+    use crate::transducer::Transducer;
 
     #[test]
     fn machine_has_three_emitting_states() {
-        let model = TKF92Transducer::compose(
-            AlifritzMachine,
-            FragmentAwarePrior,
-            FragmentLengthPrior,
-            &[1.0, 1.1, 0.5],
-        );
+        let model =
+            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &[1.0, 1.1, 0.5]);
         let machine = model.edge_machine(1.0);
         assert_eq!(machine.n_states(), 3);
         assert_eq!(machine.class(0), PairState::Match);
@@ -160,12 +178,8 @@ mod private_tests {
 
     #[test]
     fn machine_weights_are_finite() {
-        let model = TKF92Transducer::compose(
-            AlifritzMachine,
-            FragmentAwarePrior,
-            FragmentLengthPrior,
-            &[1.0, 1.1, 0.5],
-        );
+        let model =
+            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &[1.0, 1.1, 0.5]);
         let machine = model.edge_machine(0.7);
         for src in 0..machine.n_states() {
             assert!(machine.ln_start(src).is_finite());
@@ -178,14 +192,14 @@ mod private_tests {
 
     #[test]
     fn start_and_end_match_expected_formulas() {
-        let model = TKF92Transducer::compose(
-            AlifritzMachine,
-            FragmentAwarePrior,
-            FragmentLengthPrior,
-            &[1.0, 1.1, 0.5],
-        );
+        let model =
+            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &[1.0, 1.1, 0.5]);
         let time = 0.7;
-        let (lambda, mu, r) = (model.lambda(), model.mu(), model.r());
+        let (lambda, mu, r) = (
+            model.params().lambda(),
+            model.params().mu(),
+            model.params().r(),
+        );
         let u = (-mu * time).exp();
         let b = (1.0 - ((lambda - mu) * time).exp()) / (mu - lambda * ((lambda - mu) * time).exp());
         let machine = model.edge_machine(time);
@@ -231,12 +245,7 @@ mod private_tests {
         let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
         let phylo = PhyloInfo { msa, tree };
         let cost = TransducerIndelCostBuilder::new(
-            TKF92Transducer::compose(
-                AlifritzMachine,
-                FragmentAwarePrior,
-                FragmentLengthPrior,
-                &[1.0, 1.1, 0.5],
-            ),
+            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &[1.0, 1.1, 0.5]),
             phylo,
         )
         .build();
@@ -248,23 +257,18 @@ mod private_tests {
 
     #[test]
     fn seq_len_mode_uses_marginal_root_prior() {
-        let model =
-            TKF92Transducer::compose(AlifritzMachine, SeqLenPrior, SeqLenPrior, &[1.0, 1.1, 0.5]);
-        let q = model.lambda() / model.mu();
-        let r = model.r();
+        let model = Tkf92Alifritz::with_priors(SeqLenPrior, SeqLenPrior, &[1.0, 1.1, 0.5]);
+        let q = model.params().lambda() / model.params().mu();
+        let r = model.params().r();
         assert_relative_eq!(
-            model
-                .root_prior()
-                .ln_prior(&mapping_from_fragments(&[]), model.params()),
+            model.root_ln_prior(&mapping_from_fragments(&[])),
             (1.0 - q).ln(),
             epsilon = 1e-12
         );
         for fragments in [vec![6usize], vec![2, 3, 1], vec![1, 1, 1, 1, 1, 1]] {
             let len: usize = fragments.iter().sum();
             assert_relative_eq!(
-                model
-                    .root_prior()
-                    .ln_prior(&mapping_from_fragments(&fragments), model.params()),
+                model.root_ln_prior(&mapping_from_fragments(&fragments)),
                 logprob_of_seqlen(q, r, len),
                 epsilon = 1e-12
             );
@@ -273,16 +277,13 @@ mod private_tests {
 
     #[test]
     fn seq_len_mode_uses_marginal_edge_normalizer() {
-        let model =
-            TKF92Transducer::compose(AlifritzMachine, SeqLenPrior, SeqLenPrior, &[1.0, 1.1, 0.5]);
-        let q = model.lambda() / model.mu();
-        let r = model.r();
+        let model = Tkf92Alifritz::with_priors(SeqLenPrior, SeqLenPrior, &[1.0, 1.1, 0.5]);
+        let q = model.params().lambda() / model.params().mu();
+        let r = model.params().r();
         let fragments = vec![2usize, 1, 3];
         let len: usize = fragments.iter().sum();
         assert_relative_eq!(
-            model
-                .parent_prior()
-                .ln_prior(&mapping_from_fragments(&fragments), model.params()),
+            model.parent_ln_prior(&mapping_from_fragments(&fragments)),
             logprob_of_seqlen(q, r, len),
             epsilon = 1e-12
         );
@@ -290,37 +291,26 @@ mod private_tests {
 
     #[test]
     fn fragment_aware_and_seq_len_prior_differ() {
-        let frag = TKF92Transducer::compose(
-            AlifritzMachine,
-            FragmentAwarePrior,
-            FragmentLengthPrior,
-            &[1.0, 1.1, 0.5],
-        );
-        let len =
-            TKF92Transducer::compose(AlifritzMachine, SeqLenPrior, SeqLenPrior, &[1.0, 1.1, 0.5]);
+        let frag =
+            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &[1.0, 1.1, 0.5]);
+        let len = Tkf92Alifritz::with_priors(SeqLenPrior, SeqLenPrior, &[1.0, 1.1, 0.5]);
         // Fragment-aware and marginal-length priors agree only for single-fragment
         // roots of length one; for longer/fragmented roots they differ.
         for fragments in [vec![2usize, 2], vec![3, 1], vec![4]] {
             assert_ne!(
-                frag.root_prior()
-                    .ln_prior(&mapping_from_fragments(&fragments), frag.params()),
-                len.root_prior()
-                    .ln_prior(&mapping_from_fragments(&fragments), len.params())
+                frag.root_ln_prior(&mapping_from_fragments(&fragments)),
+                len.root_ln_prior(&mapping_from_fragments(&fragments))
             );
             assert_ne!(
-                frag.parent_prior()
-                    .ln_prior(&mapping_from_fragments(&fragments), frag.params()),
-                len.parent_prior()
-                    .ln_prior(&mapping_from_fragments(&fragments), len.params())
+                frag.parent_ln_prior(&mapping_from_fragments(&fragments)),
+                len.parent_ln_prior(&mapping_from_fragments(&fragments))
             );
         }
         // A single fragment of length one: both priors coincide.
         let fragments = vec![1usize];
         assert_relative_eq!(
-            frag.root_prior()
-                .ln_prior(&mapping_from_fragments(&fragments), frag.params()),
-            len.root_prior()
-                .ln_prior(&mapping_from_fragments(&fragments), len.params()),
+            frag.root_ln_prior(&mapping_from_fragments(&fragments)),
+            len.root_ln_prior(&mapping_from_fragments(&fragments)),
             epsilon = 1e-12
         );
     }
@@ -340,8 +330,7 @@ mod private_tests {
         ]);
         let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
         let phylo = PhyloInfo { msa, tree };
-        let model =
-            TKF92Transducer::compose(AlifritzMachine, SeqLenPrior, SeqLenPrior, &[1.0, 1.1, 0.5]);
+        let model = Tkf92Alifritz::with_priors(SeqLenPrior, SeqLenPrior, &[1.0, 1.1, 0.5]);
         let cost = TransducerIndelCostBuilder::new(model, phylo).build();
 
         let logl = cost.logl();
@@ -351,7 +340,7 @@ mod private_tests {
 
     /// Computes `normal - variable` for the 2-leaf cherry tree `(A:1.0,B:1.0)R`,
     /// comparing the integrated [`TKF92IndelCostBuilder`] cost with the per-edge
-    /// [`TKF92Transducer`] cost built on [`AlifritzMachine`] and the
+    /// [`Transducer`] cost built on [`AlifritzMachine`] and the
     /// fragment-aware priors.
     fn normal_minus_alifritz(r: &[u8], a: &[u8], b: &[u8]) -> f64 {
         use crate::alignment::{AncestralAlignment, Sequences, MASA};
@@ -371,12 +360,7 @@ mod private_tests {
             .build()
             .unwrap();
         let variable = TransducerIndelCostBuilder::new(
-            TKF92Transducer::compose(
-                AlifritzMachine,
-                FragmentAwarePrior,
-                FragmentLengthPrior,
-                &params,
-            ),
+            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &params),
             phylo,
         )
         .build();
@@ -437,19 +421,13 @@ mod private_tests {
         use crate::tkf_model::TKF92IndelCostBuilder;
         use crate::{record_wo_desc as record, tree};
 
-        let model = TKF92Transducer::compose(
-            AlifritzMachine,
-            FragmentAwarePrior,
-            FragmentLengthPrior,
-            &[1.0, 1.1, 0.5],
-        );
+        let model =
+            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &[1.0, 1.1, 0.5]);
         let machine = model.edge_machine(1.0);
         let ln_z = normalizer_z_for_length_one_parent(&machine).ln();
         // Observed single-column homolog edge (parent char aligned to child char).
         let ln_w_edge = machine.ln_start(0) + machine.ln_end(0);
-        let ln_root = model
-            .root_prior()
-            .ln_prior(&mapping_from_fragments(&[1]), model.params());
+        let ln_root = model.root_ln_prior(&mapping_from_fragments(&[1]));
         let ln_normalized = ln_root + 2.0 * (ln_w_edge - ln_z);
 
         let tree = tree!("(A:1.0,B:1.0)R;");

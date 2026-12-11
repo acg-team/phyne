@@ -1,4 +1,4 @@
-//! The TKF92 indel model expressed as an exact per-edge pair [`TransducerModel`].
+//! The TKF92 indel model expressed as an exact per-edge pair [`Transducer`].
 //!
 //! TKF92 is TKF91 on an alphabet of indivisible, geometrically-distributed
 //! fragments. On a single edge the exact probability of an event run of length
@@ -15,9 +15,11 @@
 
 use std::fmt::Display;
 
-use super::{FragmentAwarePrior, TKF92Transducer, ZeroPrior};
+use super::{FragmentAwarePrior, Tkf92Params, ZeroPrior};
+#[cfg(test)]
+use crate::alignment::Mapping;
 use crate::tkf_model::tkf_indel::{eta, ln_beta, ln_h1, ln_i1, ln_n0};
-use crate::transducer::{EdgeMachine, PairMachine, PairState};
+use crate::transducer::{ComposedTransducer, EdgeMachine, NodePrior, PairMachine, PairState};
 
 /// Pair-machine strategy of the plain TKF92 transducer: the geometric fragment
 /// factor `r` is carried only by insertions. Inherited fragments already got
@@ -26,10 +28,12 @@ use crate::transducer::{EdgeMachine, PairMachine, PairState};
 pub struct InsertOnlyMachine;
 
 impl PairMachine for InsertOnlyMachine {
-    fn for_edge(&self, time: f64, params: &[f64]) -> EdgeMachine {
-        let lambda = params[0];
-        let mu = params[1];
-        let r = params[2];
+    type Params = Tkf92Params;
+
+    fn for_edge(&self, time: f64, params: &Tkf92Params) -> EdgeMachine {
+        let lambda = params.lambda();
+        let mu = params.mu();
+        let r = params.r();
         let ln_r = r.ln();
         let ln_one_minus_r_over_r = (-r).ln_1p() - ln_r;
         let ln_beta = ln_beta(lambda, mu, time);
@@ -88,16 +92,51 @@ impl Display for InsertOnlyMachine {
     }
 }
 
+/// TKF92 transducer built on the insertion-only edge machine.
+///
+/// The machine is fixed; the root prior and the edge parent prior are chosen by
+/// the caller.
+pub type Tkf92Transducer<R, P> = ComposedTransducer<InsertOnlyMachine, R, P, Tkf92Params>;
+
+impl<R, P> Tkf92Transducer<R, P>
+where
+    R: NodePrior<Params = Tkf92Params>,
+    P: NodePrior<Params = Tkf92Params>,
+{
+    /// Composes the two priors and validates the parameters.
+    pub fn with_priors(root_prior: R, parent_prior: P, params: &[f64]) -> Self {
+        ComposedTransducer::compose(InsertOnlyMachine, root_prior, parent_prior, params)
+    }
+}
+
 /// Plain TKF92 transducer: insertion-only pair-machine strategy, fragment-aware
 /// root prior, and no edge parent prior.
-pub type MyTKFTransducer = TKF92Transducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>;
+pub type MyTKFTransducer = Tkf92Transducer<FragmentAwarePrior, ZeroPrior>;
 
 impl MyTKFTransducer {
     /// Creates the plain TKF92 transducer from `[lambda, mu, r]`, replacing
     /// invalid parameters by defaults.
     pub fn new(params: &[f64]) -> Self {
-        Self::compose(InsertOnlyMachine, FragmentAwarePrior, ZeroPrior, params)
+        Self::with_priors(FragmentAwarePrior, ZeroPrior, params)
     }
+}
+
+/// Builds a mapping with the given fragment lengths, e.g. `[2, 2]` becomes
+/// `[Some(0), Some(1), None, Some(0), Some(1)]`. Test-only convenience.
+#[cfg(test)]
+pub(crate) fn mapping_from_fragments(fragments: &[usize]) -> Mapping {
+    let mut mapping = Vec::with_capacity(fragments.iter().sum::<usize>() + fragments.len());
+    let mut position = 0usize;
+    for (idx, &length) in fragments.iter().enumerate() {
+        if idx > 0 {
+            mapping.push(None);
+        }
+        for _ in 0..length {
+            mapping.push(Some(position));
+            position += 1;
+        }
+    }
+    mapping
 }
 
 #[cfg(test)]
@@ -114,9 +153,7 @@ mod private_tests {
     use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder};
     use crate::tkf_model::tkf92::blocks_of_alignment;
     use crate::tkf_model::{TKF92FixedIndelCostBuilder, TKF92IndelCostBuilder};
-    use crate::transducer::{
-        logsumexp, mapping_from_fragments, NodePrior, TransducerIndelCostBuilder, TransducerModel,
-    };
+    use crate::transducer::{logsumexp, Transducer, TransducerIndelCostBuilder};
     use crate::tree::tree_parser::from_newick;
     use crate::tree::NodeIdx;
     use crate::{record_wo_desc as record, tree};
@@ -149,8 +186,8 @@ mod private_tests {
         let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let time = 0.7;
         let machine = model.edge_machine(time);
-        let ln_beta = ln_beta(model.lambda(), model.mu(), time);
-        let ln_eta = eta(model.lambda(), model.mu(), ln_beta, time);
+        let ln_beta = ln_beta(model.params().lambda(), model.params().mu(), time);
+        let ln_eta = eta(model.params().lambda(), model.params().mu(), ln_beta, time);
         // D -> I should differ from the baseline other-state transition by eta.
         assert_relative_eq!(
             machine.ln_trans(2, 1),
@@ -164,17 +201,17 @@ mod private_tests {
         let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
         let time = 0.7;
         let machine = model.edge_machine(time);
-        let ln_beta = ln_beta(model.lambda(), model.mu(), time);
-        let ln_immortal = ln_i1(model.lambda(), ln_beta);
+        let ln_beta = ln_beta(model.params().lambda(), model.params().mu(), time);
+        let ln_immortal = ln_i1(model.params().lambda(), ln_beta);
         assert!(ln_immortal < 0.0);
         // The empty pairwise alignment contributes exactly the immortal-link term.
         assert_relative_eq!(machine.ln_start_to_end(), ln_immortal, epsilon = 1e-12);
         // Every start includes the immortal-link term once; only the Insert start
         // carries the geometric fragment factor `r`.
-        let h1 = ln_h1(model.lambda(), model.mu(), ln_beta, time);
-        let r = model.r();
+        let h1 = ln_h1(model.params().lambda(), model.params().mu(), ln_beta, time);
+        let r = model.params().r();
         let ln_one_minus_r_over_r = (-r).ln_1p() - r.ln();
-        let ins = model.lambda().ln() + ln_beta + ln_one_minus_r_over_r;
+        let ins = model.params().lambda().ln() + ln_beta + ln_one_minus_r_over_r;
         assert_relative_eq!(machine.ln_start(0), ln_immortal + h1, epsilon = 1e-12);
         assert_relative_eq!(
             machine.ln_start(1),
@@ -194,14 +231,11 @@ mod private_tests {
     #[test]
     fn root_prior_is_fragment_aware() {
         let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
-        let q = model.lambda() / model.mu();
-        let r = model.r();
+        let q = model.params().lambda() / model.params().mu();
+        let r = model.params().r();
         // Empty root: immortal link spawns no fragment.
         assert_relative_eq!(
-            model
-                .root_prior()
-                .ln_prior(&mapping_from_fragments(&[]), model.params())
-                .exp(),
+            model.root_ln_prior(&mapping_from_fragments(&[])).exp(),
             1.0 - q,
             epsilon = 1e-12
         );
@@ -211,8 +245,7 @@ mod private_tests {
             let expected = (1.0 - q) * (q * (1.0 - r)).powi(m as i32);
             assert_relative_eq!(
                 model
-                    .root_prior()
-                    .ln_prior(&mapping_from_fragments(&fragments), model.params())
+                    .root_ln_prior(&mapping_from_fragments(&fragments))
                     .exp(),
                 expected,
                 epsilon = 1e-12
@@ -222,8 +255,7 @@ mod private_tests {
             let expected_one = (1.0 - q) * q * (1.0 - r) * r.powi((m - 1) as i32);
             assert_relative_eq!(
                 model
-                    .root_prior()
-                    .ln_prior(&mapping_from_fragments(&one_fragment), model.params())
+                    .root_ln_prior(&mapping_from_fragments(&one_fragment))
                     .exp(),
                 expected_one,
                 epsilon = 1e-12
@@ -237,8 +269,8 @@ mod private_tests {
         // equilibrium root length distribution:
         //   sum_n (1-q) q^n C(m-1,n-1)(1-r)^n r^{m-n} = q p (1-p)^(m-1).
         let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
-        let q = model.lambda() / model.mu();
-        let r = model.r();
+        let q = model.params().lambda() / model.params().mu();
+        let r = model.params().r();
         let p = (1.0 - q) * (1.0 - r);
         for m in 1..8usize {
             let mut mixture = 0.0;
@@ -256,7 +288,7 @@ mod private_tests {
 
     /// Computes `normal - variable` for the 2-leaf cherry tree `(A:1.0,B:1.0)R`,
     /// where `normal` is the integrated [`TKF92IndelCostBuilder`] cost and `variable`
-    /// is the per-edge [`TKF92Transducer`] cost.
+    /// is the per-edge [`Transducer`] cost.
     fn tkf92_normal_minus_variable_cherry(r: &[u8], a: &[u8], b: &[u8]) -> f64 {
         let tree = tree!("(A:1.0,B:1.0)R;");
         let seqs =
@@ -272,7 +304,7 @@ mod private_tests {
         ModelSearchCost::cost(&normal) - variable.logl()
     }
 
-    /// The per-edge [`TKF92Transducer`] cost agrees with the integrated
+    /// The per-edge [`Transducer`] cost agrees with the integrated
     /// [`TKF92IndelCostBuilder`] cost for single-column-fragment cherry MSAs in
     /// which no column has insertions on more than one edge (Dollo-consistent).
     #[rstest]

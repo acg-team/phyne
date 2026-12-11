@@ -4,19 +4,43 @@
 //! described by `base`, `start`, `step` and the way its context advances. The
 //! same prior can be evaluated for a complete observed sequence
 //! ([`NodePrior::ln_prior`]) and incrementally by the re-estimation DP.
+//!
+//! The parameters are owned by the transducer and passed to the prior on every
+//! call, so the priors themselves are stateless.
 
 use std::fmt::Display;
 
 use crate::alignment::Mapping;
-pub use crate::transducer::ZeroPrior;
-use crate::transducer::{fragment_lengths, NodePrior};
+use crate::transducer::NodePrior;
 
-fn q(params: &[f64]) -> f64 {
-    params[0] / params[1]
+use super::Tkf92Params;
+
+fn q(params: &Tkf92Params) -> f64 {
+    params.lambda() / params.mu()
 }
 
-fn r(params: &[f64]) -> f64 {
-    params[2]
+fn r(params: &Tkf92Params) -> f64 {
+    params.r()
+}
+
+/// Lengths of the maximal runs of present positions in `mapping`.
+///
+/// For example `[Some(0), Some(1), None, Some(2)]` has fragments `[2, 1]`.
+fn fragment_lengths(mapping: &Mapping) -> Vec<usize> {
+    let mut fragments = Vec::with_capacity(mapping.len().div_ceil(2));
+    let mut run = 0usize;
+    for position in mapping {
+        if position.is_some() {
+            run += 1;
+        } else if run > 0 {
+            fragments.push(run);
+            run = 0;
+        }
+    }
+    if run > 0 {
+        fragments.push(run);
+    }
+    fragments
 }
 
 /// ALIFRITZ's marginal sequence-length equilibrium prior, summing over all
@@ -34,7 +58,9 @@ pub(crate) fn logprob_of_seqlen(q: f64, r: f64, len: usize) -> f64 {
 pub struct FragmentAwarePrior;
 
 impl NodePrior for FragmentAwarePrior {
-    fn ln_prior(&self, mapping: &Mapping, params: &[f64]) -> f64 {
+    type Params = Tkf92Params;
+
+    fn ln_prior(&self, mapping: &Mapping, params: &Tkf92Params) -> f64 {
         let fragments = fragment_lengths(mapping);
         let base = self.base(params);
         if fragments.is_empty() {
@@ -48,15 +74,15 @@ impl NodePrior for FragmentAwarePrior {
             .sum::<f64>()
     }
 
-    fn base(&self, params: &[f64]) -> f64 {
+    fn base(&self, params: &Tkf92Params) -> f64 {
         (1.0 - q(params)).ln()
     }
 
-    fn start(&self, params: &[f64]) -> f64 {
+    fn start(&self, params: &Tkf92Params) -> f64 {
         q(params).ln() + (1.0 - r(params)).ln()
     }
 
-    fn step(&self, params: &[f64]) -> f64 {
+    fn step(&self, params: &Tkf92Params) -> f64 {
         r(params).ln()
     }
 
@@ -78,7 +104,9 @@ impl Display for FragmentAwarePrior {
 pub struct FragmentLengthPrior;
 
 impl NodePrior for FragmentLengthPrior {
-    fn ln_prior(&self, mapping: &Mapping, params: &[f64]) -> f64 {
+    type Params = Tkf92Params;
+
+    fn ln_prior(&self, mapping: &Mapping, params: &Tkf92Params) -> f64 {
         let start = self.start(params);
         let step = self.step(params);
         fragment_lengths(mapping)
@@ -87,15 +115,15 @@ impl NodePrior for FragmentLengthPrior {
             .sum::<f64>()
     }
 
-    fn base(&self, _params: &[f64]) -> f64 {
+    fn base(&self, _params: &Tkf92Params) -> f64 {
         0.0
     }
 
-    fn start(&self, params: &[f64]) -> f64 {
+    fn start(&self, params: &Tkf92Params) -> f64 {
         (1.0 - r(params)).ln()
     }
 
-    fn step(&self, params: &[f64]) -> f64 {
+    fn step(&self, params: &Tkf92Params) -> f64 {
         r(params).ln()
     }
 
@@ -116,20 +144,22 @@ impl Display for FragmentLengthPrior {
 pub struct SeqLenPrior;
 
 impl NodePrior for SeqLenPrior {
-    fn ln_prior(&self, mapping: &Mapping, params: &[f64]) -> f64 {
+    type Params = Tkf92Params;
+
+    fn ln_prior(&self, mapping: &Mapping, params: &Tkf92Params) -> f64 {
         let len = mapping.iter().filter(|position| position.is_some()).count();
         logprob_of_seqlen(q(params), r(params), len)
     }
 
-    fn base(&self, params: &[f64]) -> f64 {
+    fn base(&self, params: &Tkf92Params) -> f64 {
         (1.0 - q(params)).ln()
     }
 
-    fn start(&self, params: &[f64]) -> f64 {
+    fn start(&self, params: &Tkf92Params) -> f64 {
         q(params).ln() + (1.0 - r(params)).ln()
     }
 
-    fn step(&self, params: &[f64]) -> f64 {
+    fn step(&self, params: &Tkf92Params) -> f64 {
         ((1.0 - r(params)) * q(params) + r(params)).ln()
     }
 
@@ -141,5 +171,44 @@ impl NodePrior for SeqLenPrior {
 impl Display for SeqLenPrior {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "sequence-length prior")
+    }
+}
+
+/// No prior at all (used as the edge normaliser of models that do not re-charge
+/// the parent's fragment factors).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ZeroPrior;
+
+impl NodePrior for ZeroPrior {
+    type Params = Tkf92Params;
+
+    fn ln_prior(&self, _mapping: &Mapping, _params: &Tkf92Params) -> f64 {
+        0.0
+    }
+
+    fn base(&self, _params: &Tkf92Params) -> f64 {
+        0.0
+    }
+
+    fn start(&self, _params: &Tkf92Params) -> f64 {
+        0.0
+    }
+
+    fn step(&self, _params: &Tkf92Params) -> f64 {
+        0.0
+    }
+
+    fn context_bits(&self) -> usize {
+        0
+    }
+
+    fn next_context(&self, prev_context: usize, _has_char: bool) -> usize {
+        prev_context
+    }
+}
+
+impl Display for ZeroPrior {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no prior")
     }
 }

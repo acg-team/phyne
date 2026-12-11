@@ -2,7 +2,7 @@
 //!
 //! An [`EdgeMachine`] is a conditionally-normalised pair HMM (a transducer) that
 //! reads a parent sequence and emits a child sequence. It is built for a fixed
-//! branch length by a [`TransducerModel`](crate::transducer::TransducerModel) and
+//! branch length by a [`Transducer`](crate::transducer::Transducer) and
 //! then scored column by column by
 //! [`ln_path_score`](crate::transducer::ln_path_score).
 

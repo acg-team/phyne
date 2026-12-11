@@ -23,7 +23,7 @@ use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::FreqVector;
 use crate::transducer::{
-    ln_path_score, Accum, EdgeMachine, NodePrior, PairState, ReestimateResult, TransducerModel,
+    ln_path_score, Accum, EdgeMachine, ModelParams, PairState, ReestimateResult, Transducer,
 };
 use crate::tree::NodeIdx;
 use crate::tree::NodeIdx::{Internal, Leaf};
@@ -77,7 +77,7 @@ impl TransducerModelInfo {
     ///
     /// A node keys the machine of the edge above it, because that edge uses the
     /// node's branch length.
-    pub(super) fn machines_for<T: TransducerModel, AA: AncestralAlignment>(
+    pub(super) fn machines_for<T: Transducer, AA: AncestralAlignment>(
         &mut self,
         phylo: &PhyloInfo<AA>,
         model: &T,
@@ -110,16 +110,16 @@ impl TransducerModelInfo {
 }
 
 /// Computes the ln likelihood of an [ancestral alignment](`AncestralAlignment`)
-/// and tree under a [`TransducerModel`], i.e., as a product of per-edge
+/// and tree under a [`Transducer`], i.e., as a product of per-edge
 /// conditional pair-transducer scores (no substitutions).
 #[derive(Debug)]
-pub struct TransducerIndelCost<T: TransducerModel, AA: AncestralAlignment> {
+pub struct TransducerIndelCost<T: Transducer, AA: AncestralAlignment> {
     pub(super) model: T,
     pub(super) phylo: PhyloInfo<AA>,
     pub(super) info: RefCell<TransducerModelInfo>,
 }
 
-impl<T: TransducerModel, AA: AncestralAlignment + Clone> Clone for TransducerIndelCost<T, AA> {
+impl<T: Transducer, AA: AncestralAlignment + Clone> Clone for TransducerIndelCost<T, AA> {
     fn clone(&self) -> Self {
         TransducerIndelCost {
             model: self.model.clone(),
@@ -129,13 +129,13 @@ impl<T: TransducerModel, AA: AncestralAlignment + Clone> Clone for TransducerInd
     }
 }
 
-impl<T: TransducerModel, AA: AncestralAlignment> std::fmt::Display for TransducerIndelCost<T, AA> {
+impl<T: Transducer, AA: AncestralAlignment> std::fmt::Display for TransducerIndelCost<T, AA> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.model)
     }
 }
 
-impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
+impl<T: Transducer, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
     /// Returns a reference to the phylo info (tree and ancestral alignment).
     pub fn phylo(&self) -> &PhyloInfo<AA> {
         &self.phylo
@@ -173,10 +173,7 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
                 .as_ref()
                 .expect("the machine was built above");
             ln_path_score(machine, &columns, Accum::Forward)
-                - self
-                    .model
-                    .parent_prior()
-                    .ln_prior(parent_mapping, self.model.params())
+                - self.model.parent_ln_prior(parent_mapping)
         };
         info.ln_edge[node_id] = ln_edge;
         info.ln_edge_valid.set(node_id, true);
@@ -190,10 +187,7 @@ impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCost<T, AA> {
         }
         let info = self.info.borrow();
         let root_mapping = self.phylo.msa.ancestral_map(&self.phylo.tree.root);
-        self.model
-            .root_prior()
-            .ln_prior(root_mapping, self.model.params())
-            + info.ln_edge.iter().sum::<f64>()
+        self.model.root_ln_prior(root_mapping) + info.ln_edge.iter().sum::<f64>()
     }
 
     /// Re-estimates the ancestral sequence at `node` by Viterbi over the
@@ -234,28 +228,28 @@ fn pairwise_columns<AA: AncestralAlignment>(
         .collect()
 }
 
-impl<T: TransducerModel, AA: AncestralAlignment> ModelSearchCost for TransducerIndelCost<T, AA> {
+impl<T: Transducer, AA: AncestralAlignment> ModelSearchCost for TransducerIndelCost<T, AA> {
     fn cost(&self) -> f64 {
         self.logl()
     }
 
     fn param_count(&self) -> usize {
-        self.model.params().len()
+        self.model.params().as_slice().len()
     }
 
     fn param(&self, param: usize) -> f64 {
-        self.model.params()[param]
+        self.model.params().as_slice()[param]
     }
 
     fn set_param(&mut self, param: usize, value: f64) {
-        self.model.set_param(param, value);
+        self.model.params_mut().set(param, value);
         let mut info = self.info.borrow_mut();
         info.ln_edge_valid.clear();
         info.machines_valid.clear();
     }
 
     fn param_range(&self, param: usize) -> ParamRange {
-        self.model.param_range(param)
+        self.model.params().range(param)
     }
 
     fn set_freqs(&mut self, _: FreqVector) {}
@@ -269,7 +263,7 @@ impl<T: TransducerModel, AA: AncestralAlignment> ModelSearchCost for TransducerI
     }
 }
 
-impl<T: TransducerModel, AA: AncestralAlignment> TreeSearchCost for TransducerIndelCost<T, AA> {
+impl<T: Transducer, AA: AncestralAlignment> TreeSearchCost for TransducerIndelCost<T, AA> {
     fn cost(&self) -> f64 {
         self.logl()
     }
@@ -307,12 +301,12 @@ impl<T: TransducerModel, AA: AncestralAlignment> TreeSearchCost for TransducerIn
 }
 
 /// Builder for [`TransducerIndelCost`].
-pub struct TransducerIndelCostBuilder<T: TransducerModel, AA: AncestralAlignment> {
+pub struct TransducerIndelCostBuilder<T: Transducer, AA: AncestralAlignment> {
     model: T,
     phylo: PhyloInfo<AA>,
 }
 
-impl<T: TransducerModel, AA: AncestralAlignment> TransducerIndelCostBuilder<T, AA> {
+impl<T: Transducer, AA: AncestralAlignment> TransducerIndelCostBuilder<T, AA> {
     pub fn new(model: T, phylo: PhyloInfo<AA>) -> Self {
         Self { model, phylo }
     }

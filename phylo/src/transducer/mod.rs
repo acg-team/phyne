@@ -9,10 +9,10 @@
 //! ```
 //!
 //! Each edge conditional `P(child | parent, t)` is the score of a
-//! [edge machine](EdgeMachine) built by a [`TransducerModel`] for the branch
+//! [edge machine](EdgeMachine) built by a [`Transducer`] for the branch
 //! length `t` and evaluated column by column with [`ln_path_score`].
 //!
-//! Models implement [`TransducerModel`] and live in submodules, e.g. the TKF
+//! Models implement [`Transducer`] and live in submodules, e.g. the TKF
 //! transducers in [`crate::tkf_model::transducer`] (re-exported here as [`tkf`]).
 //! That keeps the scoring code independent of any particular indel model
 //! (TKF91/TKF92, cumulative indel model, finite-state continuous-time machines,
@@ -37,14 +37,36 @@ pub use reestimate::{ReestimateResult, Reestimator};
 /// rest of the TKF models in [`crate::tkf_model::transducer`].
 pub use crate::tkf_model::transducer as tkf;
 
+/// The parameters of a transducer model, in a fixed, typed layout.
+///
+/// Strategies ([`PairMachine`], [`NodePrior`]) are handed this typed value, so a
+/// machine and its priors cannot disagree about the index layout. The optimisers
+/// see the flat slice from [`ModelParams::as_slice`].
+pub trait ModelParams: Clone + Display {
+    /// Builds the parameters from the optimiser's flat slice, validating them.
+    fn from_slice(params: &[f64]) -> Self;
+
+    /// The flat parameter vector used by the optimisers.
+    fn as_slice(&self) -> &[f64];
+
+    /// Sets the parameter at `idx`.
+    fn set(&mut self, idx: usize, value: f64);
+
+    /// The valid range for the parameter at `idx`, inclusive.
+    fn range(&self, idx: usize) -> ParamRange;
+}
+
 /// Strategy that builds the [`EdgeMachine`] for a branch of a given length.
 ///
-/// Implementors describe a family of pair transducers and hold only model-level
-/// configuration; the built [`EdgeMachine`] holds the weights of one concrete
-/// branch.
+/// Implementors describe a family of pair transducers; the parameters are owned
+/// by the [`Transducer`] and passed in on every call, so the strategy itself is
+/// usually stateless.
 pub trait PairMachine: Clone + Display {
+    /// The parameter layout this strategy interprets.
+    type Params: ModelParams;
+
     /// Builds the conditional [`EdgeMachine`] for a branch of length `time`.
-    fn for_edge(&self, time: f64, params: &[f64]) -> EdgeMachine;
+    fn for_edge(&self, time: f64, params: &Self::Params) -> EdgeMachine;
 }
 
 /// A prior (or normaliser) over a node's sequence, expressed as a linear
@@ -52,23 +74,27 @@ pub trait PairMachine: Clone + Display {
 /// "unit" contributes `start`, and every further character contributes `step`.
 ///
 /// The same trait is used for the root prior and for the edge parent prior
-/// (normaliser); the two are independent, so they can be different types.
+/// (normaliser); the two are independent, so they can be different types. The
+/// parameters are owned by the [`Transducer`] and passed in on every call.
 pub trait NodePrior: Clone + Display {
+    /// The parameter layout this prior interprets.
+    type Params: ModelParams;
+
     /// Prior of a complete observed sequence, given the node's mapping.
     ///
     /// The mapping encodes the node's presence pattern (`Some` = a character at
     /// that alignment column); each prior decides how to summarise it, e.g. via
-    /// [`fragment_lengths`] or the sequence length.
-    fn ln_prior(&self, mapping: &Mapping, params: &[f64]) -> f64;
+    /// the fragment lengths or the sequence length.
+    fn ln_prior(&self, mapping: &Mapping, params: &Self::Params) -> f64;
 
     /// Contribution of an empty sequence.
-    fn base(&self, params: &[f64]) -> f64;
+    fn base(&self, params: &Self::Params) -> f64;
 
     /// Contribution of the first character of a unit.
-    fn start(&self, params: &[f64]) -> f64;
+    fn start(&self, params: &Self::Params) -> f64;
 
     /// Contribution of every further character of a unit.
-    fn step(&self, params: &[f64]) -> f64;
+    fn step(&self, params: &Self::Params) -> f64;
 
     /// Number of persistent context bits this prior needs across columns.
     /// Stateless priors override this to `0`.
@@ -89,7 +115,7 @@ pub trait NodePrior: Clone + Display {
     /// [`NodePrior::base`]. The default pays `start` on the first character of a
     /// unit (context bit 0 clear) and `step` afterwards, but a prior with more
     /// context bits or another rule can override it.
-    fn increment(&self, prev_context: usize, params: &[f64]) -> f64 {
+    fn increment(&self, prev_context: usize, params: &Self::Params) -> f64 {
         if prev_context & 1 == 0 {
             self.start(params)
         } else {
@@ -98,199 +124,177 @@ pub trait NodePrior: Clone + Display {
     }
 }
 
-/// A stateless prior that contributes nothing.
-///
-/// Used as the default root prior / edge normaliser of a [`TransducerModel`];
-/// it is also the edge parent prior of the plain TKF92 transducer, whose edge
-/// machine is already a proper `P(child | parent)`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ZeroPrior;
-
-impl NodePrior for ZeroPrior {
-    fn ln_prior(&self, _mapping: &Mapping, _params: &[f64]) -> f64 {
-        0.0
-    }
-
-    fn base(&self, _params: &[f64]) -> f64 {
-        0.0
-    }
-
-    fn start(&self, _params: &[f64]) -> f64 {
-        0.0
-    }
-
-    fn step(&self, _params: &[f64]) -> f64 {
-        0.0
-    }
-
-    fn context_bits(&self) -> usize {
-        0
-    }
-
-    fn next_context(&self, prev_context: usize, _has_char: bool) -> usize {
-        prev_context
-    }
-}
-
-impl Display for ZeroPrior {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "no prior")
-    }
-}
-
-/// Lengths of the maximal runs of present positions in `mapping`.
-///
-/// For example `[Some(0), Some(1), None, Some(2)]` has fragments `[2, 1]`.
-pub fn fragment_lengths(mapping: &Mapping) -> Vec<usize> {
-    let mut fragments = Vec::with_capacity(mapping.len().div_ceil(2));
-    let mut run = 0usize;
-    for position in mapping {
-        if position.is_some() {
-            run += 1;
-        } else if run > 0 {
-            fragments.push(run);
-            run = 0;
-        }
-    }
-    if run > 0 {
-        fragments.push(run);
-    }
-    fragments
-}
-
-/// Builds a mapping with the given fragment lengths, e.g. `[2, 2]` becomes
-/// `[Some(0), Some(1), None, Some(0), Some(1)]`. Test-only convenience.
-#[cfg(test)]
-pub(crate) fn mapping_from_fragments(fragments: &[usize]) -> Mapping {
-    let mut mapping = Vec::with_capacity(fragments.iter().sum::<usize>() + fragments.len());
-    let mut position = 0usize;
-    for (idx, &length) in fragments.iter().enumerate() {
-        if idx > 0 {
-            mapping.push(None);
-        }
-        for _ in 0..length {
-            mapping.push(Some(position));
-            position += 1;
-        }
-    }
-    mapping
-}
-
 /// A pluggable evolutionary indel model represented as a conditionally-normalised
 /// pair transducer (a pair HMM that reads a parent sequence and emits a child
 /// sequence).
 ///
-/// Implementors only need to describe the model: how to build the edge machine
-/// for a given branch length, the root-sequence prior, and the model parameters
-/// for optimisation. Scoring of a pairwise alignment is done generically by
-/// [`ln_path_score`].
-pub trait TransducerModel: Clone + Display {
-    /// Builds the edge machine for a branch of the given length.
-    ///
-    /// The returned [`EdgeMachine`] is conditionally normalised, i.e. it models
-    /// `P(child | parent)`. This is where a model may need to do real work (for
-    /// example numerically integrating transition-probability ODEs); the resulting
-    /// machine can be cached per edge.
-    fn edge_machine(&self, time: f64) -> EdgeMachine;
+/// The model owns the parameters; the default methods below pair them with the
+/// machine/prior strategies so callers never pass parameters themselves. Scoring
+/// of a pairwise alignment is done generically by [`ln_path_score`].
+pub trait Transducer: Clone + Display {
+    /// The model parameters, in the typed layout the strategies expect.
+    type Params: ModelParams;
 
-    /// The model parameters, in the order used by the optimisers.
-    fn params(&self) -> &[f64];
+    /// The pair-machine strategy that builds the conditionally-normalised
+    /// [`EdgeMachine`] for a branch length (`P(child | parent)`).
+    fn pair_machine(&self) -> &impl PairMachine<Params = Self::Params>;
 
-    /// Sets the parameter at `idx`.
-    fn set_param(&mut self, idx: usize, value: f64);
+    /// The root-sequence prior strategy. It is evaluated on the root's mapping
+    /// (its observed presence pattern; an empty mapping means an empty root).
+    fn root_prior(&self) -> &impl NodePrior<Params = Self::Params>;
 
-    /// Returns the valid range for the parameter at `idx`, inclusive.
-    fn param_range(&self, idx: usize) -> ParamRange;
+    /// The edge parent prior (normaliser). It is evaluated on the parent's
+    /// mapping and its log value is subtracted from every edge score, so that
+    /// `P(child | parent)` is properly conditioned. A model without normalisation
+    /// returns a zero prior, e.g. the TKF92 `ZeroPrior`.
+    fn parent_prior(&self) -> &impl NodePrior<Params = Self::Params>;
 
-    /// Strategy generating the root-sequence prior. Defaults to [`ZeroPrior`].
-    ///
-    /// The prior is evaluated on the root's mapping (its observed presence
-    /// pattern; an empty mapping means an empty root). The transducer is
-    /// content-independent (indel-only), and substitutions are scored separately.
-    fn root_prior(&self) -> &impl NodePrior {
-        &ZeroPrior
+    /// The model parameters.
+    fn params(&self) -> &Self::Params;
+
+    /// Mutable access to the model parameters.
+    fn params_mut(&mut self) -> &mut Self::Params;
+
+    /// Builds the edge machine for a branch of length `time`.
+    fn edge_machine(&self, time: f64) -> EdgeMachine {
+        self.pair_machine().for_edge(time, self.params())
     }
 
-    /// Strategy producing the edge parent prior (normaliser). Defaults to
-    /// [`ZeroPrior`], i.e. no normalisation.
-    ///
-    /// The prior is evaluated on the parent's mapping and its log value is
-    /// subtracted from every edge score, so that `P(child | parent)` is properly
-    /// conditioned.
-    ///
-    /// Models whose per-edge scoring re-counts the parent's fragment-length
-    /// factors (e.g. the BAli-Phy-style TKF transducer adds `(1-r) r^(L-1)` for
-    /// every inherited Match/Delete fragment) should return a prior that
-    /// subtracts the same factors, since the parent sequence was already charged
-    /// for them by its own prior / ancestral edge.
-    fn parent_prior(&self) -> &impl NodePrior {
-        &ZeroPrior
+    /// Log prior of the root sequence.
+    fn root_ln_prior(&self, mapping: &Mapping) -> f64 {
+        self.root_prior().ln_prior(mapping, self.params())
+    }
+
+    /// Empty-sequence contribution of the root prior.
+    fn root_base(&self) -> f64 {
+        self.root_prior().base(self.params())
+    }
+
+    /// Per-character root-prior weight for the given context.
+    fn root_increment(&self, prev_context: usize) -> f64 {
+        self.root_prior().increment(prev_context, self.params())
+    }
+
+    /// Advances the root prior's context by one column.
+    fn root_next_context(&self, prev_context: usize, has_char: bool) -> usize {
+        self.root_prior().next_context(prev_context, has_char)
+    }
+
+    /// Number of persistent context bits of the root prior.
+    fn root_context_bits(&self) -> usize {
+        self.root_prior().context_bits()
+    }
+
+    /// Log value of the edge parent normaliser.
+    fn parent_ln_prior(&self, mapping: &Mapping) -> f64 {
+        self.parent_prior().ln_prior(mapping, self.params())
+    }
+
+    /// Empty-sequence contribution of the parent prior.
+    fn parent_base(&self) -> f64 {
+        self.parent_prior().base(self.params())
+    }
+
+    /// Per-character parent-prior weight for the given context.
+    fn parent_increment(&self, prev_context: usize) -> f64 {
+        self.parent_prior().increment(prev_context, self.params())
+    }
+
+    /// Advances the parent prior's context by one column.
+    fn parent_next_context(&self, prev_context: usize, has_char: bool) -> usize {
+        self.parent_prior().next_context(prev_context, has_char)
+    }
+
+    /// Number of persistent context bits of the parent prior.
+    fn parent_context_bits(&self) -> usize {
+        self.parent_prior().context_bits()
     }
 }
 
-#[cfg(test)]
-#[cfg_attr(coverage, coverage(off))]
-mod private_tests {
-    use super::*;
+/// A transducer model composed from a pair machine, a root prior and an edge
+/// parent prior, all interpreting the same typed parameters.
+///
+/// This is the blanket implementation of [`Transducer`]: models are usually thin
+/// aliases of it with concrete strategies, e.g. the TKF92 presets.
+#[derive(Clone)]
+pub struct ComposedTransducer<M, R, P, S>
+where
+    S: ModelParams,
+    M: PairMachine<Params = S>,
+    R: NodePrior<Params = S>,
+    P: NodePrior<Params = S>,
+{
+    pair_machine: M,
+    root_prior: R,
+    parent_prior: P,
+    params: S,
+}
 
-    #[derive(Clone, Debug)]
-    struct Dummy {
-        params: Vec<f64>,
-    }
-
-    impl Display for Dummy {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "Dummy")
+impl<M, R, P, S> ComposedTransducer<M, R, P, S>
+where
+    S: ModelParams,
+    M: PairMachine<Params = S>,
+    R: NodePrior<Params = S>,
+    P: NodePrior<Params = S>,
+{
+    /// Composes the three strategies and validates the parameters.
+    pub fn compose(pair_machine: M, root_prior: R, parent_prior: P, params: &[f64]) -> Self {
+        Self {
+            pair_machine,
+            root_prior,
+            parent_prior,
+            params: S::from_slice(params),
         }
     }
 
-    impl TransducerModel for Dummy {
-        fn edge_machine(&self, time: f64) -> EdgeMachine {
-            EdgeMachine::from_fn(
-                vec![PairState::Match, PairState::Insert, PairState::Delete],
-                vec![0.0; 3],
-                vec![0.0; 3],
-                |_, _| -time,
-                0.0,
-            )
-        }
+    /// The model parameters.
+    pub fn params(&self) -> &S {
+        &self.params
+    }
+}
 
-        fn params(&self) -> &[f64] {
-            &self.params
-        }
+impl<M, R, P, S> Transducer for ComposedTransducer<M, R, P, S>
+where
+    S: ModelParams,
+    M: PairMachine<Params = S>,
+    R: NodePrior<Params = S>,
+    P: NodePrior<Params = S>,
+{
+    type Params = S;
 
-        fn set_param(&mut self, idx: usize, value: f64) {
-            self.params[idx] = value;
-        }
-
-        fn param_range(&self, _idx: usize) -> ParamRange {
-            crate::likelihood::PARAM_RANGE_POSITIVE
-        }
+    fn pair_machine(&self) -> &impl PairMachine<Params = S> {
+        &self.pair_machine
     }
 
-    #[test]
-    fn trait_is_implementable_and_usable() {
-        let model = Dummy { params: vec![1.0] };
-        let machine = model.edge_machine(0.5);
-        assert_eq!(machine.n_states(), 3);
-        let score = ln_path_score(
-            &machine,
-            &[PairState::Match, PairState::Insert],
-            Accum::Forward,
-        );
-        assert!(score.is_finite());
-        assert_eq!(
-            model
-                .root_prior()
-                .ln_prior(&mapping_from_fragments(&[]), model.params()),
-            0.0
-        );
-        assert_eq!(
-            model
-                .root_prior()
-                .ln_prior(&mapping_from_fragments(&[2, 2]), model.params()),
-            0.0
-        );
-        assert_eq!(model.params(), &[1.0]);
+    fn root_prior(&self) -> &impl NodePrior<Params = S> {
+        &self.root_prior
+    }
+
+    fn parent_prior(&self) -> &impl NodePrior<Params = S> {
+        &self.parent_prior
+    }
+
+    fn params(&self) -> &S {
+        &self.params
+    }
+
+    fn params_mut(&mut self) -> &mut S {
+        &mut self.params
+    }
+}
+
+impl<M, R, P, S> Display for ComposedTransducer<M, R, P, S>
+where
+    S: ModelParams,
+    M: PairMachine<Params = S>,
+    R: NodePrior<Params = S>,
+    P: NodePrior<Params = S>,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} (machine: {}, root prior: {}, parent prior: {})",
+            self.params, self.pair_machine, self.root_prior, self.parent_prior
+        )
     }
 }
