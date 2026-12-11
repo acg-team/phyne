@@ -33,7 +33,7 @@ fn validate_dna_frequencies(freqs: &FreqVector) -> Result<()> {
         epsilon = FREQUENCY_EPSILON
     ) {
         bail!(SubstitutionModel, FrequencySum, "DNA");
-    } else if freqs.iter().filter(|x| **x == 0.0).count() == DNA_N - 1 {
+    } else if freqs.iter().filter(|x| **x == 0.0).count() != 0 {
         bail!(SubstitutionModel, DegenerateFrequencies, "DNA");
     }
     Ok(())

@@ -54,7 +54,7 @@ fn validate_protein_frequencies(freqs: &FreqVector) -> Result<()> {
         epsilon = FREQUENCY_EPSILON
     ) {
         bail!(SubstitutionModel, FrequencySum, "protein");
-    } else if freqs.iter().filter(|x| **x == 0.0).count() == PROTEIN_N - 1 {
+    } else if freqs.iter().filter(|x| **x == 0.0).count() != 0 {
         bail!(SubstitutionModel, DegenerateFrequencies, "protein");
     }
     Ok(())
