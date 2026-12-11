@@ -41,23 +41,38 @@ state space is small (the usual case) and a sparse representation otherwise.
 
 ## Dollo rules
 
-The local neighbourhood is `S ∪ N(S)`. A mask is feasible iff the present set is
-connected (the empty set is allowed). For `|S| = 1` this is exactly the old
-"a gap is forbidden between two adjacent characters" rule (the graph is a star:
-if `v` is absent, its present neighbours are isolated, so at most one may be
-present).
+The local neighbourhood is `S ∪ N(S)`. Joint re-estimation requires `S` to be a
+**connected set of nodes** (a path, or a connected subtree); a disconnected set
+would leave the local graph in pieces and is rejected with an error.
 
-For `|S| = 2` the stricter **TKF92 quartet rule** is used: additionally, if
-either re-estimated node is present, at least one fixed neighbour must be
-present. This forbids introducing an isolated gain inside the two re-estimated
-nodes. On the binary quartet (`v1, v2` with neighbours `t1..t4`) it reproduces
-the TKF92 `DOLLO_ASSIGNMENTS` table exactly; the unit test
+A mask is feasible iff:
+
+1. the present set on `S ∪ N(S)` is **connected** (the empty set is allowed), and
+2. for `|S| > 1`, if any re-estimated node is present, at least one fixed
+   neighbour is present too.
+
+Condition 1 forbids **two insertions** in one column: two disjoint present
+components would each have to be entered by a gain. It also forbids a
+**deletion followed by a reinsertion**: `p` present, `v` absent, `c` present
+along the path leaves `c` disconnected from `p`. Condition 2 forbids an
+insertion that lives entirely inside the re-estimated nodes, independently of the
+fixed part (the analogue of the TKF92 quartet anchor). The test
+`path_dollo_rule_forbids_two_insertions_and_reinsertions` documents these cases.
+
+For `|S| = 1` condition 1 is exactly the old "a gap is forbidden between two
+adjacent characters" rule (the graph is a star: if `v` is absent, its present
+neighbours are isolated, so at most one may be present); the anchor is not
+applied, which keeps the established single-node behaviour.
+
+For `|S| = 2` condition 2 is the **TKF92 quartet rule**. On the binary quartet
+(`v1, v2` with neighbours `t1..t4`) the two conditions reproduce the TKF92
+`DOLLO_ASSIGNMENTS` table exactly; the unit test
 `pair_dollo_rule_matches_the_tkf92_quartet_table` checks all 16 keys against a
-copy of that table. The anchor rule applies only to the pair path; the single
-node path keeps the established connectivity rule.
+copy of that table.
 
 The rule is cheap: per block and mask it is one BFS over a `u64` presence mask
-plus one bit test for the anchor.
+plus one bit test for the anchor. For a path of `k` nodes the number of feasible
+masks is `O(k^2)` (contiguous present runs) rather than `2^k`.
 
 ## Block compression (columns -> blocks)
 
@@ -139,6 +154,8 @@ impl Reestimator<'_, T, AA> {
 
 `ReestimateResult` is the single-node result; `SetReestimateResult` carries the
 local objective and the new mappings in the order of the `nodes` argument.
+`reestimate_nodes` accepts a connected set of up to `MAX_SET_NODES = 8` nodes
+(the Dollo rule is local to `S ∪ N(S)`); disconnected sets are rejected.
 
 ## After an NNI
 
@@ -152,7 +169,10 @@ with the joint DP. Other topology changes (SPR) remain unsupported.
 - Joint DP value equals a from-scratch recomputation of the set objective
   (`Accum::Forward` edge scores + per-node priors) on the updated MSA.
 - Joint DP optimum equals an exhaustive search over all mask pairs on short
-  alignments, including a case whose blocks are several columns long.
+  alignments, including a case whose blocks are several columns long, and over
+  connected paths of three and four nodes (with and without the root).
+- The path Dollo rule rejects two insertions, a deletion followed by a
+  reinsertion, and an insertion wholly inside the path without a fixed anchor.
 - The pair Dollo rule equals the TKF92 `DOLLO_ASSIGNMENTS` table for the binary
   quartet.
 - Re-estimating a pair never decreases the full log-likelihood on feasible
@@ -200,3 +220,25 @@ tree and ~2.9–3.3x faster per full pass on the simulation. Before the pair
 anchor rule (connectivity only) the simulation was ~1.25x slower: the TKF92
 quartet rule prunes the `(v1, v2)` assignments much more aggressively on
 gap-rich data.
+
+### Path length
+
+A separate group re-estimates a connected path of `k` nodes on a 200-column
+caterpillar with six internal chain nodes (`R - I6 - ... - I1`). `k=1` is the
+single-node DP, `k>=2` the joint path DP; `k=7` includes the root.
+
+| path length `k` | time |
+| ---: | ---: |
+| 1 | 10.0 us |
+| 2 | 15.5 us |
+| 3 | 27.6 us |
+| 4 | 36.7 us |
+| 5 | 58.9 us |
+| 6 | 94.9 us |
+| 7 | 172.5 us |
+
+The cost grows roughly 1.8x per added node (17x from `k=1` to `k=7`), driven by
+the number of feasible masks (about `O(k^2)`) and the reachable carry states. It
+is not exponential in practice because Dollo keeps the present set contiguous,
+and the DP only visits reachable states. The path benchmark is transducer-only:
+the TKF92 re-estimator is hard-wired to a quartet.

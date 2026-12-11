@@ -33,7 +33,7 @@ use crate::alignment::{AncestralAlignment, Mapping};
 use crate::phylo_info::PhyloInfo;
 use crate::transducer::indel_cost::mapping;
 use crate::transducer::{EdgeMachine, PairState, Transducer, TransducerIndelCost};
-use crate::tree::NodeIdx;
+use crate::tree::{NodeIdx, Tree};
 use crate::{bail, Result};
 
 /// Sentinel machine state meaning "this edge has not emitted a column yet".
@@ -188,11 +188,13 @@ fn present_is_connected(present: u64, adjacency: &[u64]) -> bool {
 /// Dollo feasibility of a column's presence pattern.
 ///
 /// The present nodes of the local neighbourhood `S ∪ N(S)` must form a single
-/// connected component. For a pair (`require_fixed_anchor`) a present
-/// re-estimated node additionally needs a present fixed neighbour, which is the
-/// TKF92 quartet rule: no isolated gain may be introduced inside the two
-/// re-estimated nodes. For `|S| = 1` the stricter anchor is not applied, which
-/// keeps the established single-node behaviour.
+/// connected component. For a connected set of two or more nodes
+/// (`require_fixed_anchor`) a present re-estimated node additionally needs a
+/// present fixed neighbour, which is the TKF92 quartet rule: no insertion may be
+/// introduced inside the re-estimated nodes independently of the fixed part.
+/// Together this forbids two insertions in one column and a deletion followed by
+/// a reinsertion inside `S`. For `|S| = 1` the stricter anchor is not applied,
+/// which keeps the established single-node behaviour.
 fn mask_is_feasible(
     present: u64,
     adjacency: &[u64],
@@ -206,6 +208,39 @@ fn mask_is_feasible(
         return false;
     }
     !require_fixed_anchor || present & variable_mask == 0 || present & !variable_mask != 0
+}
+
+/// Whether the nodes induce a connected subgraph of the tree (a path or a
+/// connected subtree). The Dollo rule works on the connected neighbourhood
+/// `S ∪ N(S)`, so only connected sets are supported for joint re-estimation.
+fn nodes_form_connected_set(tree: &Tree, nodes: &[NodeIdx]) -> bool {
+    let mut reached = vec![false; nodes.len()];
+    reached[0] = true;
+    let mut n_reached = 1;
+    while n_reached < nodes.len() {
+        let mut progressed = false;
+        for i in 0..nodes.len() {
+            if !reached[i] {
+                continue;
+            }
+            for j in 0..nodes.len() {
+                if reached[j] {
+                    continue;
+                }
+                if tree.parent(&nodes[i]) == Some(nodes[j])
+                    || tree.parent(&nodes[j]) == Some(nodes[i])
+                {
+                    reached[j] = true;
+                    n_reached += 1;
+                    progressed = true;
+                }
+            }
+        }
+        if !progressed {
+            return false;
+        }
+    }
+    true
 }
 
 impl NodeSetContext {
@@ -238,6 +273,12 @@ impl NodeSetContext {
 
         let tree = &phylo.tree;
         let n_columns = phylo.msa.len();
+        if nodes.len() > 1 && !nodes_form_connected_set(tree, nodes) {
+            bail!(
+                AncestralAlignment,
+                "joint re-estimation requires the nodes to form a connected path, got {nodes:?}"
+            );
+        }
 
         // Every edge incident to `S`, identified (and cached) by its child.
         let mut edge_children: Vec<NodeIdx> = Vec::new();
@@ -300,7 +341,7 @@ impl NodeSetContext {
         // fixed neighbour must be present as well (no isolated gain inside the
         // re-estimated nodes). For a single node the established rule is just
         // connectivity.
-        let require_fixed_anchor = nodes.len() == 2;
+        let require_fixed_anchor = nodes.len() > 1;
         let local_index = |node: &NodeIdx| -> usize {
             local_nodes
                 .iter()
@@ -2028,7 +2069,7 @@ mod private_tests {
             adjacency[child] |= 1u64 << parent;
         }
         let variable_mask = (1u64 << nodes.len()) - 1;
-        let require_fixed_anchor = nodes.len() == 2;
+        let require_fixed_anchor = nodes.len() > 1;
         for site in 0..phylo.msa.len() {
             let mut present = 0u64;
             for (index, node) in local.iter().enumerate() {
@@ -2135,11 +2176,9 @@ mod private_tests {
 
     /// Checks one joint DP-vs-brute-force case for the adjacent pair
     /// `(v1_id, v2_id)`.
-    fn check_pair(model: impl Transducer, phylo: PhyloInfo<MASA>, v1_id: &str, v2_id: &str) {
-        let v1 = phylo.tree.by_id(v1_id).idx;
-        let v2 = phylo.tree.by_id(v2_id).idx;
-        assert_eq!(phylo.tree.parent(&v2), Some(v1));
-        let nodes = [v1, v2];
+    /// Checks one joint DP-vs-brute-force case for the connected set `ids`.
+    fn check_nodes(model: impl Transducer, phylo: PhyloInfo<MASA>, ids: &[&str]) {
+        let nodes: Vec<NodeIdx> = ids.iter().map(|id| phylo.tree.by_id(id).idx).collect();
         let (brute_logl, brute_mappings, n_optimal) = brute_force_set(&phylo, &model, &nodes);
 
         let original: Vec<FixedBitSet> = nodes
@@ -2150,7 +2189,7 @@ mod private_tests {
         let initial_logl = set_objective(&phylo, &model, &nodes, &original, Accum::Viterbi);
 
         let mut reestimated = phylo.clone();
-        let result = reestimate_pair(&mut reestimated, &model, &v1, &v2).unwrap();
+        let result = reestimate_set_with_machines(&mut reestimated, &model, &nodes, &[]).unwrap();
         assert_relative_eq!(result.logl, brute_logl, epsilon = 1e-8);
 
         let result_assignments: Vec<FixedBitSet> = result
@@ -2193,6 +2232,13 @@ mod private_tests {
                 "unique joint optimum but DP argmax differs from brute-force argmax"
             );
         }
+    }
+
+    fn check_pair(model: impl Transducer, phylo: PhyloInfo<MASA>, v1_id: &str, v2_id: &str) {
+        let v1 = phylo.tree.by_id(v1_id).idx;
+        let v2 = phylo.tree.by_id(v2_id).idx;
+        assert_eq!(phylo.tree.parent(&v2), Some(v1));
+        check_nodes(model, phylo, &[v1_id, v2_id]);
     }
 
     #[test]
@@ -2405,5 +2451,71 @@ mod private_tests {
                 }
             }
         }
+    }
+
+    /// A caterpillar with four internal nodes on one chain: `R - I3 - I2 - I1`.
+    fn path_phylo() -> PhyloInfo<MASA> {
+        let tree = tree!("((((A:1.0,B:1.0)I1:1.0,C:1.0)I2:1.0,D:1.0)I3:1.0,E:1.0)R;");
+        let seqs = Sequences::new_unchecked(vec![
+            record!("R", b"-AAA"),
+            record!("I3", b"AAAA"),
+            record!("I2", b"A-AA"),
+            record!("I1", b"AA-A"),
+            record!("A", b"A---"),
+            record!("B", b"-A--"),
+            record!("C", b"A-A-"),
+            record!("D", b"-AA-"),
+            record!("E", b"AA-A"),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        PhyloInfo { msa, tree }
+    }
+
+    /// Joint re-estimation of a connected path of three/four nodes, including a
+    /// path through the root, against exhaustive search.
+    #[test]
+    fn reestimate_path_matches_brute_force() {
+        let phylo = path_phylo();
+        check_nodes(
+            MyTKFTransducer::default(),
+            phylo.clone(),
+            &["I1", "I2", "I3"],
+        );
+        check_nodes(
+            MyTKFTransducer::default(),
+            phylo.clone(),
+            &["I2", "I3", "R"],
+        );
+        check_nodes(
+            MyTKFTransducer::default(),
+            phylo.clone(),
+            &["I1", "I2", "I3", "R"],
+        );
+        check_nodes(alifritz(), phylo.clone(), &["I1", "I2", "I3"]);
+        check_nodes(alifritz_seq_len(), phylo, &["I1", "I2", "I3"]);
+    }
+
+    /// Documents the semantics of the path Dollo rule: two insertions or a
+    /// deletion followed by a reinsertion are rejected, and an insertion wholly
+    /// inside the path needs a fixed anchor.
+    #[test]
+    fn path_dollo_rule_forbids_two_insertions_and_reinsertions() {
+        // Path v1 - v2 - v3 with fixed parent p of v1 and side children c1..c3.
+        // Local indices: 0=v1, 1=v2, 2=v3, 3=p, 4=c1, 5=c2, 6=c3.
+        let mut adjacency = vec![0u64; 7];
+        for &(a, b) in &[(3usize, 0usize), (0, 1), (1, 2), (0, 4), (1, 5), (2, 6)] {
+            adjacency[a] |= 1u64 << b;
+            adjacency[b] |= 1u64 << a;
+        }
+        let variable_mask = 0b111;
+        let feasible = |present: u64| mask_is_feasible(present, &adjacency, variable_mask, true);
+        // p plus the whole path: one anchored component.
+        assert!(feasible((1 << 3) | 0b111));
+        // Two insertions: v1 (p absent) and v3 (v2 absent) with its side child.
+        assert!(!feasible((1 << 0) | (1 << 2) | (1 << 6)));
+        // Deletion at v2 followed by a reinsertion at v3.
+        assert!(!feasible((1 << 3) | (1 << 0) | (1 << 2) | (1 << 6)));
+        // Insertion wholly inside the path, with no fixed neighbour present.
+        assert!(!feasible(0b111));
     }
 }

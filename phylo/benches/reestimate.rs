@@ -176,6 +176,77 @@ fn bench_all_pairs(c: &mut Criterion, dataset: &str, phylo: PhyloInfo<MASA>) {
     group.finish();
 }
 
+/// A caterpillar tree with `n_internal` internal nodes on one chain
+/// (`R - I_n - ... - I_1`) and an arbitrary aligned MSA on it.
+fn caterpillar_phylo(n_internal: usize, n_columns: usize) -> PhyloInfo<MASA> {
+    let mut newick = "(L0:1.0,L1:1.0)I1".to_string();
+    for index in 2..=n_internal {
+        newick = format!("({newick}:1.0,L{index}:1.0)I{index}");
+    }
+    newick = format!("({newick}:1.0,L{}:1.0)R;", n_internal + 1);
+    let tree = phylo::tree::tree_parser::from_newick(&newick)
+        .expect("caterpillar newick should parse")
+        .pop()
+        .expect("newick should contain one tree");
+
+    let mut ids: Vec<String> = (0..=n_internal + 1)
+        .map(|index| format!("L{index}"))
+        .collect();
+    ids.extend((1..=n_internal).map(|index| format!("I{index}")));
+    ids.push("R".to_string());
+    let records: Vec<Record> = ids
+        .iter()
+        .enumerate()
+        .map(|(node, id)| {
+            let sequence: Vec<u8> = (0..n_columns)
+                .map(|column| {
+                    if (column + node) % 5 == 0 {
+                        b'-'
+                    } else {
+                        b"ACGT"[(column + node) % 4]
+                    }
+                })
+                .collect();
+            Record::with_attrs(id, None, &sequence)
+        })
+        .collect();
+    let msa = MASA::from_aligned_with_ancestral(
+        Sequences::new(records).expect("caterpillar sequences should be valid"),
+        &tree,
+    )
+    .expect("caterpillar alignment should be valid");
+    PhyloInfo { msa, tree }
+}
+
+fn bench_path_lengths(c: &mut Criterion) {
+    let n_internal = 6;
+    let n_columns = 200;
+    let phylo = caterpillar_phylo(n_internal, n_columns);
+    eprintln!("path benchmark: {n_internal} internal chain nodes, {n_columns} columns");
+    let mut group = c.benchmark_group("path re-estimation");
+    group
+        .sample_size(10)
+        .warm_up_time(Duration::from_millis(500))
+        .measurement_time(Duration::from_secs(3));
+
+    for k in 1..=n_internal + 1 {
+        let mut nodes: Vec<NodeIdx> = (1..=k.min(n_internal))
+            .map(|index| phylo.tree.by_id(&format!("I{index}")).idx)
+            .collect();
+        if k > n_internal {
+            nodes.push(phylo.tree.root);
+        }
+        let mut cost =
+            TransducerIndelCostBuilder::new(MyTKFTransducer::new(&PARAMS), phylo.clone()).build();
+        black_box(cost.logl());
+        let mut reestimator = Reestimator::new(&mut cost);
+        group.bench_function(format!("k={k}"), |bench| {
+            bench.iter(|| black_box(reestimator.reestimate_nodes(&nodes).unwrap().logl))
+        });
+    }
+    group.finish();
+}
+
 fn reestimate_pair(c: &mut Criterion) {
     let phylo = PhyloInfoBuilder::with_attrs(TKF_MASA, TKF_TREE)
         .build_with_ancestors()
@@ -192,5 +263,5 @@ fn reestimate_pair(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, reestimate_pair);
+criterion_group!(benches, reestimate_pair, bench_path_lengths);
 criterion_main!(benches);
