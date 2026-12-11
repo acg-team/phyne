@@ -10,7 +10,7 @@ use crate::substitution_models::*;
 
 #[test]
 fn simple_scoring_basic() {
-    let mismatch = 1.0;
+    let mismatch = 2.0;
     let gap = GapCost {
         open: 2.5,
         ext: 0.5,
@@ -22,6 +22,20 @@ fn simple_scoring_basic() {
     assert_eq!(c.r#match(1.0, &b'N', &b'K'), mismatch);
     assert_eq!(c.r#match(1.0, &b'C', &b'C'), 0.0);
     assert_eq!(c.avg(2.0), mismatch);
+    assert_eq!(c.gap_ext(3.0), gap.ext * mismatch);
+    assert_eq!(c.gap_open(2.0), gap.open * mismatch);
+}
+
+#[test]
+fn simple_scoring_default() {
+    let gap = GapCost::default();
+
+    let c = SimpleScoring::default();
+    assert_eq!(c.r#match(1.0, &b'A', &b'B'), 1.0);
+    assert_eq!(c.r#match(1.0, &b'B', &b'A'), 1.0);
+    assert_eq!(c.r#match(1.0, &b'N', &b'K'), 1.0);
+    assert_eq!(c.r#match(1.0, &b'C', &b'C'), 0.0);
+    assert_eq!(c.avg(2.0), 1.0);
     assert_eq!(c.gap_ext(3.0), gap.ext);
     assert_eq!(c.gap_open(2.0), gap.open);
 }
