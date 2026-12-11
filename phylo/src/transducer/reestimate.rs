@@ -185,6 +185,29 @@ fn present_is_connected(present: u64, adjacency: &[u64]) -> bool {
     visited & present == present
 }
 
+/// Dollo feasibility of a column's presence pattern.
+///
+/// The present nodes of the local neighbourhood `S ∪ N(S)` must form a single
+/// connected component. For a pair (`require_fixed_anchor`) a present
+/// re-estimated node additionally needs a present fixed neighbour, which is the
+/// TKF92 quartet rule: no isolated gain may be introduced inside the two
+/// re-estimated nodes. For `|S| = 1` the stricter anchor is not applied, which
+/// keeps the established single-node behaviour.
+fn mask_is_feasible(
+    present: u64,
+    adjacency: &[u64],
+    variable_mask: u64,
+    require_fixed_anchor: bool,
+) -> bool {
+    if present == 0 {
+        return true;
+    }
+    if !present_is_connected(present, adjacency) {
+        return false;
+    }
+    !require_fixed_anchor || present & variable_mask == 0 || present & !variable_mask != 0
+}
+
 impl NodeSetContext {
     fn new<T: Transducer, AA: AncestralAlignment>(
         phylo: &PhyloInfo<AA>,
@@ -272,6 +295,12 @@ impl NodeSetContext {
 
         let n_edges = edge_machines.len();
         let n_masks = 1usize << nodes.len();
+        // For a pair, use the TKF92 quartet rule: the present set must be
+        // connected and, if either re-estimated node is present, at least one
+        // fixed neighbour must be present as well (no isolated gain inside the
+        // re-estimated nodes). For a single node the established rule is just
+        // connectivity.
+        let require_fixed_anchor = nodes.len() == 2;
         let local_index = |node: &NodeIdx| -> usize {
             local_nodes
                 .iter()
@@ -337,7 +366,12 @@ impl NodeSetContext {
             let fixed = block_fixed[block];
             for mask in 0..n_masks {
                 let present = fixed | mask as u64;
-                let is_feasible = present == 0 || present_is_connected(present, &adjacency);
+                let is_feasible = mask_is_feasible(
+                    present,
+                    &adjacency,
+                    (1u64 << nodes.len()) - 1,
+                    require_fixed_anchor,
+                );
                 feasible[block * n_masks + mask] = is_feasible;
                 if !is_feasible {
                     continue;
@@ -1993,6 +2027,8 @@ mod private_tests {
             adjacency[parent] |= 1u64 << child;
             adjacency[child] |= 1u64 << parent;
         }
+        let variable_mask = (1u64 << nodes.len()) - 1;
+        let require_fixed_anchor = nodes.len() == 2;
         for site in 0..phylo.msa.len() {
             let mut present = 0u64;
             for (index, node) in local.iter().enumerate() {
@@ -2004,7 +2040,7 @@ mod private_tests {
                     present |= 1u64 << index;
                 }
             }
-            if present != 0 && !present_is_connected(present, &adjacency) {
+            if !mask_is_feasible(present, &adjacency, variable_mask, require_fixed_anchor) {
                 return false;
             }
         }
@@ -2314,5 +2350,60 @@ mod private_tests {
         check_pair(MyTKFTransducer::default(), phylo.clone(), "R", "I");
         check_pair(alifritz(), phylo.clone(), "R", "I");
         check_pair(alifritz_seq_len(), phylo, "R", "I");
+    }
+
+    /// The pair anchor rule must reproduce the TKF92 `DOLLO_ASSIGNMENTS` table
+    /// exactly on the binary quartet (`v1, v2` with neighbours `t1..t4`).
+    #[test]
+    fn pair_dollo_rule_matches_the_tkf92_quartet_table() {
+        let mut adjacency = vec![0u64; 6];
+        for &(a, b) in &[(2usize, 0usize), (0, 1), (0, 3), (1, 4), (1, 5)] {
+            adjacency[a] |= 1u64 << b;
+            adjacency[b] |= 1u64 << a;
+        }
+        #[rustfmt::skip]
+        let table: [&[(bool, bool)]; 16] = [
+            &[(false, false)],
+            &[(true, true), (false, true), (false, false)],
+            &[(true, true), (false, true), (false, false)],
+            &[(true, true), (false, true)],
+            &[(true, true), (true, false), (false, false)],
+            &[(true, true)],
+            &[(true, true)],
+            &[(true, true)],
+            &[(true, true), (true, false), (false, false)],
+            &[(true, true)],
+            &[(true, true)],
+            &[(true, true)],
+            &[(true, true), (true, false)],
+            &[(true, true)],
+            &[(true, true)],
+            &[(true, true)],
+        ];
+        for key in 0..16u64 {
+            let mut fixed = 0u64;
+            for bit in 0..4 {
+                if key & (1 << (3 - bit)) != 0 {
+                    fixed |= 1 << (2 + bit);
+                }
+            }
+            for v1 in [false, true] {
+                for v2 in [false, true] {
+                    let mut present = fixed;
+                    if v1 {
+                        present |= 1;
+                    }
+                    if v2 {
+                        present |= 2;
+                    }
+                    let got = mask_is_feasible(present, &adjacency, 0b11, true);
+                    let expected = table[key as usize].contains(&(v1, v2));
+                    assert_eq!(
+                        got, expected,
+                        "DOLLO table mismatch for key {key:04b}, v1={v1}, v2={v2}"
+                    );
+                }
+            }
+        }
     }
 }

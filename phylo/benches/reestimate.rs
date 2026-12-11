@@ -23,6 +23,7 @@ use phylo::random::FakeGenerator;
 use phylo::tkf_model::transducer::MyTKFTransducer;
 use phylo::tkf_model::{EdgeSeqsReestimator, TKF92IndelCostBuilder};
 use phylo::transducer::{Reestimator, TransducerIndelCostBuilder};
+use phylo::tree::{NodeIdx, Tree};
 use phylo::{tree, Record};
 
 const PARAMS: [f64; 3] = [1.0, 2.0, 0.3];
@@ -115,16 +116,79 @@ fn bench_pair(c: &mut Criterion, dataset: &str, phylo: PhyloInfo<MASA>, v2_id: &
     group.finish();
 }
 
+/// Internal candidates that both re-estimators support: a non-root internal
+/// node with a sibling and exactly two children (the TKF92 quartet shape).
+fn candidate_pairs(tree: &Tree) -> Vec<(NodeIdx, NodeIdx)> {
+    let mut pairs = Vec::new();
+    for node in tree.postorder() {
+        if node == &tree.root || matches!(node, NodeIdx::Leaf(_)) {
+            continue;
+        }
+        let Some(parent) = tree.parent(node) else {
+            continue;
+        };
+        if tree.children(&parent).len() < 2 || tree.children(node).len() != 2 {
+            continue;
+        }
+        pairs.push((parent, *node));
+    }
+    pairs
+}
+
+fn bench_all_pairs(c: &mut Criterion, dataset: &str, phylo: PhyloInfo<MASA>) {
+    let pairs = candidate_pairs(&phylo.tree);
+    eprintln!("{dataset}: {} candidate pairs", pairs.len());
+    let mut group = c.benchmark_group(format!("all candidate pairs/{dataset}"));
+    group
+        .sample_size(10)
+        .warm_up_time(Duration::from_millis(500))
+        .measurement_time(Duration::from_secs(5));
+
+    let mut transducer_cost =
+        TransducerIndelCostBuilder::new(MyTKFTransducer::new(&PARAMS), phylo.clone()).build();
+    black_box(transducer_cost.logl());
+    let mut transducer = Reestimator::new(&mut transducer_cost);
+    group.bench_function("transducer all pairs", |bench| {
+        bench.iter(|| {
+            let mut total = 0.0;
+            for (v1, v2) in &pairs {
+                total += transducer.reestimate_pair(v1, v2).unwrap().logl;
+            }
+            black_box(total)
+        })
+    });
+
+    let mut tkf_cost = TKF92IndelCostBuilder::new(&PARAMS, phylo)
+        .build()
+        .expect("TKF92 cost should build");
+    black_box(tkf_cost.cost());
+    let mut rng = FakeGenerator::default();
+    let mut tkf = EdgeSeqsReestimator::new(&mut tkf_cost, &mut rng);
+    group.bench_function("tkf_model all pairs", |bench| {
+        bench.iter(|| {
+            let mut total = 0.0;
+            for (_, v2) in &pairs {
+                total += tkf.reestimate_unchecked(v2);
+            }
+            black_box(total)
+        })
+    });
+    group.finish();
+}
+
 fn reestimate_pair(c: &mut Criterion) {
     let phylo = PhyloInfoBuilder::with_attrs(TKF_MASA, TKF_TREE)
         .build_with_ancestors()
         .expect("TKF92 benchmark data should build");
     // The pair is well below the root, so the prior contexts are static.
-    bench_pair(c, "tkf92_381x252", phylo, "N200");
+    bench_pair(c, "tkf92_381x252", phylo.clone(), "N200");
+    bench_all_pairs(c, "tkf92_381x252", phylo);
 
     // The pair contains the root, so the root prior context is active.
     for &(name, repeats) in &[("sim_7x376", 1), ("sim_7x3760", 10), ("sim_7x15040", 40)] {
-        bench_pair(c, name, simulated_phylo(repeats), "I1");
+        let phylo = simulated_phylo(repeats);
+        bench_pair(c, name, phylo.clone(), "I1");
+        bench_all_pairs(c, name, phylo);
     }
 }
 

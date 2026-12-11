@@ -1,26 +1,26 @@
 # Joint (multi-node) ancestral re-estimation
 
-Design notes for generalising the single-node re-estimation DP in
-[`reestimate.rs`](reestimate.rs) to a set of nodes `S`, in particular the
-parent/child pair needed after an NNI move.
+Design notes for the joint re-estimation DP in [`reestimate.rs`](reestimate.rs):
+the objective, why the state space is small, block compression, the Dollo rules,
+the API and the measured cost/benefit of each speedup.
 
 ## Objective
 
-All sequences outside `S` are held fixed. The terms of the full-tree
-log-likelihood that depend on `S` are
+All sequences outside a set `S` of internal nodes are held fixed. The terms of
+the full-tree log-likelihood that depend on `S` are
 
 ```text
 sum_{v in S} [ (v == root) * ln P_root(v)
-               - children(v).len() * ln Z(v) ]        (priors, per node)
+               - children(v).len() * ln Z(v) ]            (priors, per node)
 + sum_{e: e incident to S} ln P(child(e) | parent(e), t_e)   (edge scores)
 ```
 
 `ln Z(v)` is the parent-prior normaliser of `v`: every child edge of `v` is
 normalised by `v`, so `v` contributes `-children(v).len() * ln Z(v)`. The edge
-above `v1` is normalised by `v1`'s fixed parent and is therefore a constant; all
-edges with no endpoint in `S` are constant too. For `|S| = 1` this is exactly the
-current single-node objective; for `S = {v1, v2}` with `v2` a child of `v1` it is
-the joint two-node objective.
+above `v1` is normalised by `v1`'s fixed parent and is constant; all edges with
+no endpoint in `S` are constant too. For `|S| = 1` this is the single-node
+objective; for `S = {v1, v2}` with `v2` a child of `v1` it is the joint pair
+objective used after an NNI move.
 
 ## Why the joint DP is cheap
 
@@ -30,72 +30,40 @@ prior contexts, which for a binary pair (`E = 5`) is `1024 * 16`. That is the
 
 1. **One machine state per `PairState`.** `EdgeMachine::class(state)` is
    injective, so for an edge whose endpoints' presence is known at a column, the
-   emitted machine state is forced. There is no branching over machine states.
-2. **Only both-gap edges carry.** If both endpoints of an edge are absent in a
-   column, the edge emits nothing and keeps its previous state. Every other
-   edge's new state is determined by the column's presence mask.
-3. **Dollo removes most masks.** Of the `2^{|S|}` masks per column usually only
+   emitted machine state is forced.
+2. **Only both-gap edges carry.** If both endpoints of an edge are absent, the
+   edge emits nothing and keeps its previous state.
+3. **Dollo removes most masks.** Of the `2^{|S|}` masks per block usually only
    one or two are feasible.
 
-Consequently the DP state is "carry for the both-gap edges + prior contexts", and
-in a typical column there is exactly one reachable state per feasible mask. The
-implementation therefore stores only reachable states in a sparse `Vec`; the
-`4^E` table is never enumerated.
+The DP therefore stores only reachable states: a dense score table when the
+state space is small (the usual case) and a sparse representation otherwise.
 
-## Dollo = connectivity of the present set
+## Dollo rules
 
-A mask is feasible iff the set of nodes with a character in the induced
-subgraph on `S ∪ N(S)` is connected (the empty set is allowed). This single rule
-generalises both existing checks:
+The local neighbourhood is `S ∪ N(S)`. A mask is feasible iff the present set is
+connected (the empty set is allowed). For `|S| = 1` this is exactly the old
+"a gap is forbidden between two adjacent characters" rule (the graph is a star:
+if `v` is absent, its present neighbours are isolated, so at most one may be
+present).
 
-- `|S| = 1`: the graph is a star. If `v` is absent, its present neighbours are
-  isolated, so connectivity means "at most one present neighbour" - exactly the
-  current `adjacent_count >= 2` rule. If `v` is present, everything connects
-  through `v`.
-- `|S| = 2` (adjacent pair): it reproduces the TKF92 quartet
-  `DOLLO_ASSIGNMENTS` table (e.g. for the leaf pattern `0101` only `(1, 1)` is
-  feasible, because `(0, 0)` splits `t2` and `t4` into two components).
+For `|S| = 2` the stricter **TKF92 quartet rule** is used: additionally, if
+either re-estimated node is present, at least one fixed neighbour must be
+present. This forbids introducing an isolated gain inside the two re-estimated
+nodes. On the binary quartet (`v1, v2` with neighbours `t1..t4`) it reproduces
+the TKF92 `DOLLO_ASSIGNMENTS` table exactly; the unit test
+`pair_dollo_rule_matches_the_tkf92_quartet_table` checks all 16 keys against a
+copy of that table. The anchor rule applies only to the pair path; the single
+node path keeps the established connectivity rule.
 
-It is checked once per `(column, mask)` and cached, so it is not part of the
-inner DP loop.
-
-## Mapping the TKF92 quartet DP
-
-| TKF92 re-estimator | transducer joint DP |
-| --- | --- |
-| `possible_assignments(site)` (Dollo table) | feasible masks (connectivity) |
-| `possible_del_or_not` / `prev_compatible_del_or_not` | per-edge carry; free only when the edge emits nothing |
-| `quartet_eta` | `ln_trans(Delete, Insert)` in the machine |
-| skip `-inf` in `max_over_previous` | only reachable states are stored |
-
-The transducer DP is simpler than the TKF92 one because the presence mask is a
-per-column choice rather than part of the DP state.
-
-## Implementation outline
-
-```text
-NodeSetContext                       // precomputed once per re-estimation
-  nodes:  Vec<NodeIdx>               // S, mask bit j <-> nodes[j]
-  edges:  Vec<SetEdge>               // every edge incident to S (dedup by child)
-  priors: Vec<NodePriorState>        // per node: scales, context bits, increments
-  pair_states: Vec<u8>               // [column][mask][edge], u8::MAX = both-gap
-  feasible:    Vec<bool>             // [column][mask], Dollo connectivity
-```
-
-`End = Fixed(mapping index) | Variable(node index)` describes each edge endpoint;
-edges between two variable nodes (the `v1 -> v2` edge of a pair) are supported.
-
-The DP stores `(state, score, prev_state, mask)` per reachable state, where
-`state` is the mixed-radix encoding of the carry vector and the prior contexts.
-Backpointers are a flat `Vec<(state, prev_state, mask)>` with per-column ranges,
-so backtracking yields one mask per column and hence one mapping per node.
+The rule is cheap: per block and mask it is one BFS over a `u64` presence mask
+plus one bit test for the anchor.
 
 ## Block compression (columns -> blocks)
 
-The TKF92 re-estimator runs over *blocks* (maximal runs between gap/character
-changes) rather than columns. The joint DP does the same, using only the fixed
-neighbours of `S` to define blocks: a block is a maximal run of columns in which
-every fixed neighbour keeps the same presence bit. Within a block:
+A block is a maximal run of columns in which every fixed neighbour keeps the
+same presence bit (re-estimated nodes are an optimised variable, so a fixed mask
+also keeps their presence constant). Within a block:
 
 - for a fixed mask the pair state of every edge is constant, so the first column
   uses `ln_start(s)` (or `ln_trans(previous, s)`) and each further column uses
@@ -110,29 +78,53 @@ The DP state, backtracking and the returned mappings are unchanged: the chosen
 mask of a block is expanded to its columns. This removes the per-column cost on
 long alignments and matches the TKF92 block-level formulation.
 
-## Speedups over the previous implementation
+## Speedups and their cost
 
-- Runs over blocks, not columns (fewer DP steps on long/gappy alignments).
-- No `4^E` dense table and no `-inf` scanning: only reachable states are visited.
-- A dense score table is used when the state space is small (the usual case),
-  avoiding the linear search over reachable states; large state spaces fall back
-  to the sparse representation.
-- No allocation per decoded state: `decode` fills reusable carry/context buffers
-  (the old `decode` allocated a `Vec` per state per column).
-- Feasible masks, per-edge pair states and both-gap sentinels are precomputed per
-  `(block, mask)`, so the inner loop only does machine lookups and prior adds.
-- Static prior contexts are folded into a mask-only contribution; only priors
-  with persistent context bits are updated per transition.
-- Machine weights are flattened into fixed-size arrays (no `n_states()` calls or
-  vector indexing in the inner loop).
-- The new state of an emitting edge is read from the precomputed pair state
-  instead of recomputing presence and `PairState::from_presence` per transition.
-- The DP buffers (`prev`, `next`, `back`) are reused across blocks.
-- Re-estimation invalidates only the edge scores incident to `S`.
+Measured on the 381-taxon / 252-column tree and the 7-taxon / 376-column TKF92
+simulation. The snapshots are sequential, not isolated ablations, so the
+individual gains are indicative; the ranking is robust.
 
+| Speedup | Gain (381 / sim) | Math complexity | Code complexity | Effect |
+| --- | --- | --- | --- | --- |
+| Shift/mask state encoding + reusable decode buffers | **1.4x / ~1.0x** | trivial | small | removes dynamic `% radix` / `/ radix` and a `Vec` allocation per decoded state |
+| Flattened machine weights | 1.02x / 1.09x | trivial | tiny | `[f64;3]` / `[[f64;3];3]` instead of method calls and vector indexing in the edge loop |
+| Dense accumulator (sparse fallback) | 1.04x / 1.09x | trivial | small | O(1) state lookup instead of a linear scan over reachable states |
+| Static prior folding | ~1.0–1.02x | low | small | `ZeroPrior` and non-root root priors disappear from the hot loop |
+| Precomputed pair states + u64 presence/adjacency BFS | ~1.05–1.15x | low | medium | no per-(mask, local-node) presence recomputation; prerequisite for blocks |
+| Block compression | **2.4x / 3.1x** | medium | medium-large | DP steps become blocks, not columns |
+| Incident-only invalidation | not visible in one call; large in tree search | trivial | small | re-estimation only invalidates its own edge scores |
 
-Cost per column is `#reachable * #feasible_masks * E` plus contexts. For a pair
-on typical data this is a small multiple of a single-node pass, not `4^E`.
+Ranking by speedup per unit of complexity:
+
+1. **Shift/mask encoding + buffer reuse** — ~1.4x on the wide tree for ~20 lines
+   and no mathematical subtlety.
+2. **Flattened machine weights** — ~1.1x on gap-rich data for a tiny change.
+3. **Dense accumulator** — ~1.05–1.1x; the mixed-radix encoding already makes
+   the state a dense index.
+4. **Static prior folding** — small direct gain, but simplifies the hot loop and
+   enables the clean per-block prior repetition.
+5. **Precomputed pair states / u64 presence + adjacency** — modest on its own,
+   but the foundation of block compression.
+6. **Block compression** — the only change that alters the scaling (per block,
+   not per column); its 2.4–3.1x pays for the largest code change.
+7. **Incident-only invalidation** — trivial, but its benefit is in repeated
+   re-estimation (tree search/NNI), not a single-call benchmark.
+
+The real complexity is in the correctness arguments (the block invariant, the
+Dollo rules, the carry state), not in any single line of code. They are pinned by
+the brute-force tests, including a multi-column-block case.
+
+## Mapping the TKF92 quartet DP
+
+| TKF92 re-estimator | transducer joint DP |
+| --- | --- |
+| `possible_assignments(site)` (Dollo table) | feasible masks (connectivity + pair anchor) |
+| `possible_del_or_not` / `prev_compatible_del_or_not` | per-edge carry; free only when the edge emits nothing |
+| `quartet_eta` | `ln_trans(Delete, Insert)` in the machine |
+| skip `-inf` in `max_over_previous` | only reachable states are stored |
+
+The transducer DP is simpler because the presence mask is a per-block choice
+rather than part of the DP state.
 
 ## API
 
@@ -145,16 +137,15 @@ impl Reestimator<'_, T, AA> {
 }
 ```
 
-`ReestimateResult` stays the single-node result; `SetReestimateResult` carries
-the local objective and the new mappings in the order of the `nodes` argument.
+`ReestimateResult` is the single-node result; `SetReestimateResult` carries the
+local objective and the new mappings in the order of the `nodes` argument.
 
 ## After an NNI
 
 `TransducerIndelCost::update_tree` detects the single-dirty-node NNI (same test
 as the TKF92 cost), swaps in the tree, invalidates the edge scores of the dirty
-node and of its old *and* new children (the two subtrees whose parent changed),
-and re-estimates `{parent(dirty), dirty}` with the joint DP. Other topology
-changes (SPR) remain unsupported.
+node and of its old *and* new children, and re-estimates `{parent(dirty), dirty}`
+with the joint DP. Other topology changes (SPR) remain unsupported.
 
 ## Validation
 
@@ -162,29 +153,50 @@ changes (SPR) remain unsupported.
   (`Accum::Forward` edge scores + per-node priors) on the updated MSA.
 - Joint DP optimum equals an exhaustive search over all mask pairs on short
   alignments, including a case whose blocks are several columns long.
-- Re-estimating a pair never decreases the full log-likelihood and is idempotent,
-  also on alignments of hundreds/thousands of columns.
+- The pair Dollo rule equals the TKF92 `DOLLO_ASSIGNMENTS` table for the binary
+  quartet.
+- Re-estimating a pair never decreases the full log-likelihood on feasible
+  inputs and is idempotent, also on alignments of hundreds/thousands of columns.
 - After an NNI, `cost.logl()` equals a freshly built cost on the updated tree and
   MSA.
-- Single-node behaviour is unchanged: the existing brute-force, clean-objective
-  and root-of-cherry tests run through the same code path.
+- Single-node behaviour is unchanged: the existing brute-force,
+  clean-objective and root-of-cherry tests run through the same code path.
 
-## Benchmark (criterion, one re-estimation call incl. setup)
+## Benchmark
 
-`cargo bench --bench reestimate`. The pair is `(parent, child)`; both
-re-estimators re-estimate the same two nodes.
+`cargo bench --bench reestimate`. Both re-estimators are pre-warmed and their
+re-estimator/DP buffers are reused across calls.
+
+Two modes:
+
+- **single pair**: one representative pair (`N200` on the 381 tree, `I1` on the
+  simulation);
+- **all candidate pairs**: one pass over every non-root internal node that has a
+  sibling and exactly two children, i.e. the TKF92 quartet shape. This is 189
+  internal nodes on the 381 tree and both internal nodes of the 7-taxon tree.
+  The transducer could also re-estimate other shapes, but they are excluded to
+  compare the same work.
+
+Single pair:
 
 | dataset | columns | transducer joint pair | TKF92 pair |
 | --- | ---: | ---: | ---: |
-| 381 taxa, ASR by builder | 252 | **22 µs** | 63 µs |
-| TKF92 simulation | 376 | 118 µs | 92 µs |
-| simulation x10 | 3 760 | 1.16 ms | 0.92 ms |
-| simulation x40 | 15 040 | 4.63 ms | 3.78 ms |
+| 381 taxa, ASR by builder | 252 | **13.8 us** | 63.2 us |
+| TKF92 simulation | 376 | 66.8 us | 91.7 us |
+| simulation x10 | 3 760 | 672 us | 921 us |
+| simulation x40 | 15 040 | 2.65 ms | 3.77 ms |
 
-On the large tree the joint DP is ~2.8x faster than the TKF92 quartet DP. On the
-gap-rich simulation it is ~1.25x slower; the TKF92 quartet Dollo rule prunes more
-of the `(v1, v2)` assignments than the local connectivity rule used here (which
-must stay consistent with the single-node DP), so the joint DP evaluates more
-feasible masks per block. Both scale linearly with the number of blocks (the TKF
-DP runs over all-sequence blocks, ours over blocks of the fixed neighbourhood).
+All candidate pairs (one full pass):
 
+| dataset | pairs | transducer | TKF92 |
+| --- | ---: | ---: | ---: |
+| 381 taxa, ASR by builder | 189 | **2.92 ms** | 12.53 ms |
+| TKF92 simulation | 2 | 55.7 us | 161 us |
+| simulation x10 | 2 | 514 us | 1.61 ms |
+| simulation x40 | 2 | 2.01 ms | 6.54 ms |
+
+The joint pair DP is ~4.3–4.6x faster than the TKF92 quartet DP on the large
+tree and ~2.9–3.3x faster per full pass on the simulation. Before the pair
+anchor rule (connectivity only) the simulation was ~1.25x slower: the TKF92
+quartet rule prunes the `(v1, v2)` assignments much more aggressively on
+gap-rich data.
