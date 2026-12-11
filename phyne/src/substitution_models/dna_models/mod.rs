@@ -645,6 +645,7 @@ impl Display for GTR {
 #[cfg(test)]
 #[cfg_attr(coverage, coverage(off))]
 mod tests {
+    use approx::assert_relative_eq;
     use assert_matches::assert_matches;
     use rstest::rstest;
 
@@ -712,6 +713,27 @@ mod tests {
             degenerate_freqs[i] = 1.0;
 
             match validate_dna_frequencies(&frequencies!(&degenerate_freqs)) {
+                Err(Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies {
+                    name,
+                })) => {
+                    assert_eq!(name, "DNA");
+                }
+                _ => panic!("Expected DegenerateFrequencies error for DNA"),
+            }
+        }
+    }
+
+    #[test]
+    fn one_zero_frequency() {
+        for i in 0..DNA_N {
+            let mut freqs = vec![1.0 / ((DNA_N - 1) as f64); DNA_N];
+            freqs[i] = 0.0;
+            assert_relative_eq!(
+                freqs.iter().sum::<f64>().abs(),
+                1.0,
+                epsilon = FREQUENCY_EPSILON
+            );
+            match validate_dna_frequencies(&frequencies!(&freqs)) {
                 Err(Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies {
                     name,
                 })) => {

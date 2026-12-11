@@ -171,6 +171,7 @@ define_protein_model!(BLOSUM, BLOSUM_PI, BLOSUM_EXCH);
 #[cfg(test)]
 #[cfg_attr(coverage, coverage(off))]
 mod tests {
+    use approx::assert_relative_eq;
     use assert_matches::assert_matches;
     use rstest::rstest;
 
@@ -238,6 +239,27 @@ mod tests {
             degenerate_freqs[i] = 1.0;
 
             match validate_protein_frequencies(&frequencies!(&degenerate_freqs)) {
+                Err(Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies {
+                    name,
+                })) => {
+                    assert_eq!(name, "protein");
+                }
+                _ => panic!("Expected DegenerateFrequencies error for proteins"),
+            }
+        }
+    }
+
+    #[test]
+    fn one_zero_frequency() {
+        for i in 0..PROTEIN_N {
+            let mut freqs = vec![1.0 / ((PROTEIN_N - 1) as f64); PROTEIN_N];
+            freqs[i] = 0.0;
+            assert_relative_eq!(
+                freqs.iter().sum::<f64>().abs(),
+                1.0,
+                epsilon = FREQUENCY_EPSILON
+            );
+            match validate_protein_frequencies(&frequencies!(&freqs)) {
                 Err(Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies {
                     name,
                 })) => {

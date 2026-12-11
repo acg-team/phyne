@@ -1480,6 +1480,35 @@ fn almost_degenerate_protein_frequencies() {
 }
 
 #[cfg(test)]
+fn one_zero_freq_template<Q: QMatrix + QMatrixMaker>(params: &[f64]) {
+    let n = Q::alphabet().len();
+    for i in 0..n {
+        let mut degenerate_freqs = vec![1.0 / ((n - 1) as f64); n];
+        degenerate_freqs[i] = 0.0;
+        assert_matches!(
+            SubstModel::<Q>::new(&degenerate_freqs, params),
+            Err(Error::SubstitutionModel(
+                SubstitutionModelError::DegenerateFrequencies { .. }
+            ))
+        );
+    }
+}
+
+#[test]
+fn one_zero_dna_frequency() {
+    one_zero_freq_template::<HKY>(&[2.0; HKY_PARAM_N]);
+    one_zero_freq_template::<TN93>(&[2.0; TN93_PARAM_N]);
+    one_zero_freq_template::<GTR>(&[2.0; GTR_PARAM_N]);
+}
+
+#[test]
+fn one_zero_protein_frequency() {
+    one_zero_freq_template::<WAG>(&[]);
+    one_zero_freq_template::<HIVB>(&[]);
+    one_zero_freq_template::<BLOSUM>(&[]);
+}
+
+#[cfg(test)]
 fn equal_freqs_template<Q: QMatrix + QMatrixMaker>(params: &[f64]) {
     let n = Q::alphabet().len();
     let equal_freqs = vec![1.0 / n as f64; n];
