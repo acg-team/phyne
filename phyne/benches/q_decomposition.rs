@@ -17,6 +17,8 @@ mod helpers;
 // cargo bench --bench q_decomposition -- --baseline "no_decomposition"
 // To run the benchmark normally, use:
 // cargo bench --bench q_decomposition
+// To profile each benchmark for 20 seconds and generate flamegraphs, use:
+// cargo bench --bench q_decomposition -- --profile-time 20
 
 const TIMES: [f64; 7] = [0.001, 0.01, 0.05, 0.1, 0.5, 1.0, 2.0];
 
