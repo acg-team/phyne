@@ -29,11 +29,12 @@ fn bench_q_decomposition<Q: QMatrix + Default, M: Measurement>(
 ) {
     let mut model = SubstModel::<Q>::default();
     let freqs = model.freqs().clone();
+    let times = TIMES.repeat(57);
     group.bench_function(name, |b| {
-        let _ = model.set_freqs(freqs.clone());
         b.iter(|| {
-            for t in TIMES {
-                black_box(model.p(black_box(t)));
+            let _ = model.set_freqs(freqs.clone());
+            for t in &times {
+                black_box(model.p(black_box(*t)));
             }
         });
     });
