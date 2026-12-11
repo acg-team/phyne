@@ -26,6 +26,15 @@ impl Display for GapCost {
     }
 }
 
+impl Default for GapCost {
+    fn default() -> Self {
+        GapCost {
+            open: 2.5,
+            ext: 1.0,
+        }
+    }
+}
+
 impl Mul<f64> for GapCost {
     type Output = GapCost;
 

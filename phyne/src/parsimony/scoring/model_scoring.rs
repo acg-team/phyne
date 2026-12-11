@@ -22,7 +22,7 @@ impl<P: ParsimonyModel> ModelScoringBuilder<P> {
     pub fn new(model: P) -> Self {
         ModelScoringBuilder {
             model,
-            gap: GapCost::new(2.5, 1.0),
+            gap: GapCost::default(),
             diagonal: DiagonalZeros::non_zero(),
             rounding: Rounding::none(),
             times: Vec::new(),
