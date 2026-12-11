@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::fmt::{Debug, Display};
 
 use crate::alphabets::{Alphabet, ParsimonySet};
 use crate::parsimony::{GapCost, ParsimonyScoring};
@@ -14,6 +14,15 @@ impl SimpleScoring {
         SimpleScoring {
             mismatch,
             gap: gap * mismatch,
+        }
+    }
+}
+
+impl Default for SimpleScoring {
+    fn default() -> Self {
+        SimpleScoring {
+            mismatch: 1.0,
+            gap: GapCost::default(),
         }
     }
 }
