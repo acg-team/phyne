@@ -3,7 +3,7 @@ use std::path::Path;
 
 use approx::assert_relative_eq;
 
-use crate::evolutionary_models::{EvoModel, FrequencyOptimisation};
+use crate::evolutionary_models::FrequencyOptimisation;
 use crate::frequencies;
 use crate::likelihood::ModelSearchCost;
 use crate::optimisers::{ModelOptimiser, StopCondition};
@@ -30,9 +30,8 @@ fn likelihood_improves_k80() {
         .unwrap();
     assert!(o.final_cost > unopt_logl);
 
-    let model = o.cost.model.clone();
-    assert_relative_eq!(model.params()[0], 1.884815, epsilon = 1e-5);
-    let c2 = SCB::new(model, info).build().unwrap();
+    assert_relative_eq!(o.cost.param(0), 1.884815, epsilon = 1e-5);
+    let c2 = SCB::new(o.cost.model.clone(), info).build().unwrap();
     assert_relative_eq!(o.initial_cost, unopt_logl);
     assert_relative_eq!(o.final_cost, o.cost.cost());
     assert_relative_eq!(o.final_cost, c2.cost());
@@ -46,17 +45,25 @@ fn frequencies_unchanged_k80() {
         .build()
         .unwrap();
     let model = SubstModel::<K80>::new(&[0.25; 4], &[4.0]).unwrap();
-    let c = SCB::new(model.clone(), info).build().unwrap();
-    let initial_logl = c.cost();
+
+    let c = SCB::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
+    let initial_cost = c.clone();
+
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Fixed)
         .run()
         .unwrap();
-    assert_eq!(initial_logl, o.initial_cost);
-    assert_eq!(initial_logl, o.costs[0]);
+
+    assert_eq!(initial_cost.cost(), o.initial_cost);
+    assert_eq!(initial_cost.cost(), o.costs[0]);
     assert_eq!(o.cost.cost(), o.final_cost);
-    assert_ne!(o.cost.model.params(), model.params());
+
+    for i in 0..o.cost.param_count() {
+        assert_ne!(o.cost.param(i), initial_cost.param(i));
+    }
     assert_relative_eq!(o.cost.freqs(), &frequencies!(&[0.25; 4]));
-    assert_relative_eq!(o.cost.freqs(), model.freqs());
+    assert_relative_eq!(o.cost.freqs(), initial_cost.freqs());
 }
 
 #[test]
@@ -66,17 +73,26 @@ fn parameter_change_k80() {
         .build()
         .unwrap();
     let model = SubstModel::<K80>::new(&[0.25; 4], &[4.0]).unwrap();
-    let c = SCB::new(model.clone(), info).build().unwrap();
-    let initial_logl = c.cost();
+
+    let c = SCB::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
+    let initial_cost = c.clone();
+
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Fixed)
         .run()
         .unwrap();
-    assert_eq!(initial_logl, o.initial_cost);
-    assert_eq!(initial_logl, o.costs[0]);
+
+    assert_eq!(initial_cost.cost(), o.initial_cost);
+    assert_eq!(initial_cost.cost(), o.costs[0]);
     assert_eq!(o.cost.cost(), o.final_cost);
-    assert_ne!(o.cost.model.params(), model.params());
+
+    for i in 0..o.cost.param_count() {
+        assert_ne!(o.cost.param(i), initial_cost.param(i));
+    }
+
     assert_relative_eq!(o.cost.freqs(), &frequencies!(&[0.25; 4]));
-    assert_relative_eq!(o.cost.freqs(), model.freqs());
+    assert_relative_eq!(o.cost.freqs(), initial_cost.freqs());
 }
 
 #[test]
@@ -88,13 +104,13 @@ fn gtr_on_k80_data() {
         .unwrap();
     let model = SubstModel::<GTR>::new(&[0.25, 0.35, 0.3, 0.1], &[0.88, 0.03, 0.00001, 0.07, 0.02])
         .unwrap();
-    let c = SCB::new(model.clone(), info.clone()).build().unwrap();
+    let c = SCB::new(model, info.clone()).build().unwrap();
     let o_gtr = ModelOptimiser::new(c, FrequencyOptimisation::Empirical)
         .run()
         .unwrap();
 
     let model = SubstModel::<K80>::new(&[0.25; 4], &[4.0]).unwrap();
-    let c = SCB::new(model.clone(), info.clone()).build().unwrap();
+    let c = SCB::new(model, info).build().unwrap();
     let o_k80 = ModelOptimiser::new(c, FrequencyOptimisation::Fixed)
         .run()
         .unwrap();
@@ -115,18 +131,24 @@ fn improved_logl_fixed_freqs_template<Q: QMatrix + Default>() {
         .unwrap();
     let model = SubstModel::<Q>::default();
 
-    let c = SCB::new(model.clone(), info).build().unwrap();
-    let initial_logl = c.cost();
+    let c = SCB::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
+    let initial_cost = c.clone();
+
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Fixed)
         .run()
         .unwrap();
 
-    assert_eq!(initial_logl, o.initial_cost);
-    assert_eq!(initial_logl, o.costs[0]);
+    assert_eq!(initial_cost.cost(), o.initial_cost);
+    assert_eq!(initial_cost.cost(), o.costs[0]);
     assert_eq!(o.cost.cost(), o.final_cost);
-    assert!(o.final_cost > initial_logl);
-    assert_ne!(o.cost.model.params(), model.params());
-    assert_eq!(o.cost.freqs(), model.freqs());
+    assert!(o.final_cost > o.initial_cost);
+
+    for i in 0..o.cost.param_count() {
+        assert_ne!(o.cost.param(i), initial_cost.param(i));
+    }
+    assert_relative_eq!(o.cost.freqs(), initial_cost.freqs());
 }
 
 #[test]
@@ -145,18 +167,25 @@ fn improved_logl_empirical_freqs_template<Q: QMatrix + Default>() {
         .unwrap();
     let model = SubstModel::<Q>::default();
 
-    let c = SCB::new(model.clone(), info).build().unwrap();
-    let initial_logl = c.cost();
+    let c = SCB::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
+    let initial_cost = c.clone();
+
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Empirical)
         .run()
         .unwrap();
 
-    assert_eq!(initial_logl, o.initial_cost);
-    assert_eq!(initial_logl, o.costs[0]);
+    assert_eq!(initial_cost.cost(), o.initial_cost);
+    assert_eq!(initial_cost.cost(), o.costs[0]);
     assert_eq!(o.cost.cost(), o.final_cost);
-    assert!(o.final_cost > initial_logl);
-    assert_ne!(o.cost.model.params(), model.params());
-    assert_ne!(o.cost.freqs(), model.freqs());
+    assert!(o.final_cost > o.initial_cost);
+
+    for i in 0..o.cost.param_count() {
+        assert_ne!(o.cost.param(i), initial_cost.param(i));
+    }
+
+    assert_ne!(o.cost.freqs(), initial_cost.freqs());
     assert_eq!(o.cost.freqs(), &o.cost.empirical_freqs());
 }
 
@@ -175,18 +204,25 @@ fn improved_logl_empirical_freqs_pip_template<Q: QMatrix + QMatrixMaker + Defaul
         .unwrap();
     let model = PIPModel::<Q>::with_default_substitution(&[1.4, 0.6]).unwrap();
 
-    let c = PIPCostBuilder::new(model.clone(), info).build().unwrap();
-    let initial_logl = c.cost();
+    let c = PIPCostBuilder::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
+    let initial_cost = c.clone();
+
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Empirical)
         .run()
         .unwrap();
 
-    assert_eq!(initial_logl, o.initial_cost);
-    assert_eq!(initial_logl, o.costs[0]);
+    assert_eq!(initial_cost.cost(), o.initial_cost);
+    assert_eq!(initial_cost.cost(), o.costs[0]);
     assert_eq!(o.cost.cost(), o.final_cost);
-    assert!(o.final_cost > initial_logl);
-    assert_ne!(o.cost.model.params(), model.params());
-    assert_ne!(o.cost.freqs(), model.freqs());
+    assert!(o.final_cost > o.initial_cost);
+
+    for i in 0..o.cost.param_count() {
+        assert_ne!(o.cost.param(i), initial_cost.param(i));
+    }
+
+    assert_ne!(o.cost.freqs(), initial_cost.freqs());
     assert_eq!(
         o.cost.freqs().view((0, 0), (4, 1)),
         o.cost.empirical_freqs()
@@ -251,11 +287,9 @@ fn k80_vs_phyml() {
         .unwrap();
     // Optimized parameters from PhyML
     let phyml_model = SubstModel::<K80>::new(&[0.25; 4], &[19.432093]).unwrap();
-    let phyml_logl = SCB::new(phyml_model.clone(), info.clone())
-        .build()
-        .unwrap()
-        .cost();
-    assert_relative_eq!(phyml_logl, -3629.2205979421, epsilon = 1.0e-5);
+    let phyml_cost = SCB::new(phyml_model, info.clone()).build().unwrap();
+
+    assert_relative_eq!(phyml_cost.cost(), -3629.2205979421, epsilon = 1.0e-5);
 
     let model = SubstModel::<K80>::new(&[0.25; 4], &[2.0]).unwrap();
     let o = ModelOptimiser::new(
@@ -264,7 +298,7 @@ fn k80_vs_phyml() {
     )
     .run()
     .unwrap();
-    assert!(o.final_cost > phyml_logl);
+    assert!(o.final_cost > phyml_cost.cost());
 
     let o2 = ModelOptimiser::new(o.cost.clone(), FrequencyOptimisation::Fixed)
         .run()
@@ -272,8 +306,12 @@ fn k80_vs_phyml() {
     assert_relative_eq!(o2.final_cost, o.final_cost, epsilon = 1e-10);
     assert!(o2.final_cost >= o.final_cost);
     assert!(o2.iterations < 10);
-    assert_relative_eq!(o.cost.model.params(), phyml_model.params(), epsilon = 1e-2);
-    assert_relative_eq!(o.final_cost, phyml_logl, epsilon = 1e-6);
+
+    for i in 0..o.cost.param_count() {
+        assert_relative_eq!(o.cost.param(i), phyml_cost.param(i), epsilon = 1e-2);
+    }
+
+    assert_relative_eq!(o.final_cost, phyml_cost.cost(), epsilon = 1e-6);
 }
 
 #[test]
@@ -299,13 +337,17 @@ fn hky_vs_phyml() {
     // Optimized parameters from PhyML
     let phyml_model =
         SubstModel::<HKY>::new(&[0.24720, 0.35320, 0.29540, 0.10420], &[20.357397]).unwrap();
-    let phyml_logl = SCB::new(phyml_model.clone(), info).build().unwrap().cost();
-    assert_relative_eq!(phyml_logl, -3483.9223510041406, epsilon = 1.0e-5);
+    let phyml_cost = SCB::new(phyml_model, info).build().unwrap();
+    assert_relative_eq!(phyml_cost.cost(), -3483.9223510041406, epsilon = 1.0e-5);
 
-    assert!(o.final_cost >= phyml_logl);
-    assert_relative_eq!(o.cost.freqs(), phyml_model.freqs());
-    assert_relative_eq!(o.cost.model.params(), phyml_model.params(), epsilon = 1e-2);
-    assert_relative_eq!(o.final_cost, phyml_logl, epsilon = 1e-5);
+    assert!(o.final_cost >= phyml_cost.cost());
+    assert_relative_eq!(o.cost.freqs(), phyml_cost.freqs());
+
+    for i in 0..o.cost.param_count() {
+        assert_relative_eq!(o.cost.param(i), phyml_cost.param(i), epsilon = 1e-2);
+    }
+
+    assert_relative_eq!(o.final_cost, phyml_cost.cost(), epsilon = 1e-5);
     assert_eq!(o.final_cost, o.cost.cost());
 }
 
@@ -323,7 +365,9 @@ fn frequencies_fixed_opt_gtr() {
     .run()
     .unwrap();
     assert_eq!(o.cost.freqs(), &frequencies!(&[0.25, 0.35, 0.3, 0.1]));
-    assert_ne!(o.cost.model.params(), &[1.0; 5]);
+    for i in 0..o.cost.param_count() {
+        assert_ne!(o.cost.param(i), 1.0);
+    }
     assert_eq!(o.final_cost, o.cost.cost());
 }
 
@@ -337,15 +381,18 @@ fn frequencies_fixed_protein_template<Q: QMatrix + Default>() {
     .build()
     .unwrap();
     let model = SubstModel::<Q>::default();
-    let c = SCB::new(model.clone(), info).build().unwrap();
 
-    let initial_llik = c.cost();
+    let c = SCB::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
+    let initial_cost = c.clone();
+
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Fixed)
         .run()
         .unwrap();
-    assert_eq!(initial_llik, o.initial_cost);
-    assert_eq!(initial_llik, o.final_cost);
-    assert_eq!(model.freqs(), o.cost.freqs());
+    assert_eq!(initial_cost.cost(), o.initial_cost);
+    assert_eq!(initial_cost.cost(), o.final_cost);
+    assert_eq!(initial_cost.freqs(), o.cost.freqs());
     assert_eq!(o.final_cost, o.cost.cost());
 }
 
@@ -366,15 +413,18 @@ fn frequencies_empirical_protein_template<Q: QMatrix + Default>() {
     .build()
     .unwrap();
     let model = SubstModel::<Q>::default();
-    let c = SCB::new(model.clone(), info).build().unwrap();
 
-    let initial_llik = c.cost();
+    let c = SCB::new(model, info).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
+    let initial_cost = c.clone();
+
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Empirical)
         .run()
         .unwrap();
-    assert_eq!(initial_llik, o.initial_cost);
-    assert_ne!(initial_llik, o.final_cost);
-    assert_ne!(model.freqs(), o.cost.freqs());
+    assert_eq!(initial_cost.cost(), o.initial_cost);
+    assert_ne!(initial_cost.cost(), o.final_cost);
+    assert_ne!(initial_cost.freqs(), o.cost.freqs());
 }
 
 #[test]
@@ -391,20 +441,26 @@ fn arpip_example() {
         .build()
         .unwrap();
     let pip_gtr = PIPModel::<GTR>::with_default_substitution(&[0.1, 0.1]).unwrap();
-    let c = PIPCostBuilder::new(pip_gtr.clone(), info.clone())
-        .build()
-        .unwrap();
-    let initial_logl = c.cost();
+
+    let c = PIPCostBuilder::new(pip_gtr, info.clone()).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
+    let initial_cost = c.clone();
 
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Empirical)
         .run()
         .unwrap();
-    assert_eq!(o.initial_cost, initial_logl);
+
+    assert_eq!(o.initial_cost, initial_cost.cost());
     assert_relative_eq!(o.initial_cost, -212.3260420492571, epsilon = 1e-6); // value from the python script
 
-    assert!(o.final_cost > initial_logl);
-    assert_ne!(o.cost.model.params(), pip_gtr.params());
-    assert_ne!(o.cost.freqs(), pip_gtr.freqs());
+    assert!(o.final_cost > initial_cost.cost());
+
+    for i in 0..o.cost.param_count() {
+        assert_ne!(o.cost.param(i), initial_cost.param(i));
+    }
+
+    assert_ne!(o.cost.freqs(), initial_cost.freqs());
     assert_eq!(o.final_cost, o.cost.cost());
 
     let c = PIPCostBuilder::new(o.cost.model, info.clone())
@@ -477,9 +533,12 @@ fn pip_gtr_optimisation() {
         &[0.1, 0.1, 1.0, 1.0, 1.0, 1.0, 1.0],
     )
     .unwrap();
-    let c = PIPCostBuilder::new(pip_gtr, info.clone()).build().unwrap();
 
-    let initial_logl = c.cost();
+    let c = PIPCostBuilder::new(pip_gtr, info.clone()).build().unwrap();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
+    let initial_cost = c.clone();
+
     let pip_o = ModelOptimiser::new(c, FrequencyOptimisation::Fixed)
         .run()
         .unwrap();
@@ -490,9 +549,9 @@ fn pip_gtr_optimisation() {
 
     assert_eq!(pip_o.final_cost, c.cost());
 
-    assert_relative_eq!(initial_logl, -9988.840775519875, epsilon = 1e-5); // value from the python script
-    assert_relative_eq!(pip_o.initial_cost, initial_logl);
-    assert!(pip_o.final_cost > initial_logl);
+    assert_relative_eq!(initial_cost.cost(), -9988.840775519875, epsilon = 1e-5); // value from the python script
+    assert_relative_eq!(pip_o.initial_cost, initial_cost.cost());
+    assert!(pip_o.final_cost > initial_cost.cost());
     // On Intel chips epsilon = 1e-5 was sufficient, but not on ARM. See https://github.com/acg-team/phyne/issues/80
     assert_relative_eq!(pip_o.final_cost, -3481.829388139959, epsilon = 1e-4); // value from the python script
     assert_eq!(pip_o.final_cost, pip_o.cost.cost());
@@ -525,11 +584,10 @@ fn pip_gtr_vs_gtr_params() {
     let o = ModelOptimiser::new(c, FrequencyOptimisation::Fixed)
         .run()
         .unwrap();
-    assert_relative_eq!(
-        pip_o.cost.model.params()[2..],
-        o.cost.model.params(),
-        epsilon = 1e-2
-    );
+
+    for i in 0..o.cost.param_count() {
+        assert_relative_eq!(pip_o.cost.param(i + 2), o.cost.param(i), epsilon = 1e-2);
+    }
 }
 
 #[test]

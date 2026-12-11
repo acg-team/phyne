@@ -3,8 +3,7 @@ use std::fmt::Display;
 use log::{debug, info};
 use ordered_float::OrderedFloat;
 
-use crate::alphabets::ParsimonySet;
-use crate::evolutionary_models::EvoModel;
+use crate::alphabets::{Alphabet, ParsimonySet};
 use crate::parsimony::{
     CostMatrix, DiagonalZeros, GapCost, ParsimonyModel, ParsimonyScoring, Rounding,
 };
@@ -19,11 +18,11 @@ pub struct ModelScoringBuilder<P: ParsimonyModel> {
     times: Vec<f64>,
 }
 
-impl<P: ParsimonyModel + EvoModel> ModelScoringBuilder<P> {
+impl<P: ParsimonyModel> ModelScoringBuilder<P> {
     pub fn new(model: P) -> Self {
         ModelScoringBuilder {
             model,
-            gap: GapCost::new(2.5, 1.0),
+            gap: GapCost::default(),
             diagonal: DiagonalZeros::non_zero(),
             rounding: Rounding::none(),
             times: Vec::new(),
@@ -144,9 +143,9 @@ impl<P: ParsimonyModel> ModelScoring<P> {
     }
 }
 
-impl<P: ParsimonyModel + EvoModel> ParsimonyScoring for ModelScoring<P> {
+impl<P: ParsimonyModel> ParsimonyScoring for ModelScoring<P> {
     fn r#match(&self, blen: f64, i: &u8, j: &u8) -> f64 {
-        self.scoring(OrderedFloat(blen)).c[(P::alphabet().index(i), P::alphabet().index(j))]
+        self.scoring(OrderedFloat(blen)).c[(self.alphabet().index(i), self.alphabet().index(j))]
     }
 
     fn min_match(&self, blen: f64, i: &ParsimonySet, j: &ParsimonySet) -> f64 {
@@ -166,6 +165,10 @@ impl<P: ParsimonyModel + EvoModel> ParsimonyScoring for ModelScoring<P> {
 
     fn avg(&self, blen: f64) -> f64 {
         self.scoring(OrderedFloat(blen)).avg
+    }
+
+    fn alphabet(&self) -> &'static Alphabet {
+        self.model.alphabet()
     }
 }
 
