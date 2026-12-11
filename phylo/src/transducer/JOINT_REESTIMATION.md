@@ -41,11 +41,8 @@ state space is small (the usual case) and a sparse representation otherwise.
 
 ## Dollo rules
 
-The local neighbourhood is `S ∪ N(S)`. Joint re-estimation requires `S` to be a
-**connected set of nodes** (a path, or a connected subtree); a disconnected set
-would leave the local graph in pieces and is rejected with an error.
-
-A mask is feasible iff:
+The local neighbourhood is `S ∪ N(S)`. For a **connected set** of nodes (a path
+or a connected subtree) a mask is feasible iff:
 
 1. the present set on `S ∪ N(S)` is **connected** (the empty set is allowed), and
 2. for `|S| > 1`, if any re-estimated node is present, at least one fixed
@@ -70,9 +67,21 @@ For `|S| = 2` condition 2 is the **TKF92 quartet rule**. On the binary quartet
 `pair_dollo_rule_matches_the_tkf92_quartet_table` checks all 16 keys against a
 copy of that table.
 
+For a **disconnected set** the local rule cannot see a conflict at the other end
+of the tree: the two ends of an SPR move, for example, can both be insertions
+`O(n)` apart. Disconnected sets therefore use the **global Dollo count**: in every
+column the whole tree must have exactly one insertion (an edge whose parent is
+absent and child present, plus a present root). The insertions in the fixed rest
+are counted per block and the masks must contribute `1 - rest`; the blocks are
+then built from all sequences so the rest count is constant within a block. This
+is what repairs a moved subtree and a sibling that would otherwise both be
+insertions. Disconnected sets are the SPR case; their size is small (the two
+affected ends).
+
 The rule is cheap: per block and mask it is one BFS over a `u64` presence mask
-plus one bit test for the anchor. For a path of `k` nodes the number of feasible
-masks is `O(k^2)` (contiguous present runs) rather than `2^k`.
+plus one bit test for the anchor (or one insertion count). For a path of `k`
+nodes the number of feasible masks is `O(k^2)` (contiguous present runs) rather
+than `2^k`, and only those masks are generated.
 
 ## Block compression (columns -> blocks)
 
@@ -105,6 +114,8 @@ individual gains are indicative; the ranking is robust.
 | Flattened machine weights | 1.02x / 1.09x | trivial | tiny | `[f64;3]` / `[[f64;3];3]` instead of method calls and vector indexing in the edge loop |
 | Dense accumulator (sparse fallback) | 1.04x / 1.09x | trivial | small | O(1) state lookup instead of a linear scan over reachable states |
 | Static prior folding | ~1.0–1.02x | low | small | `ZeroPrior` and non-root root priors disappear from the hot loop |
+| Direct Dollo mask generation | 2.2x at `k=7`; removes the `2^k` factor | low | small | paths use the `O(k^2)` contiguous intervals instead of all `2^k` masks |
+| Flattened feasible entries (masks, pair states, priors) | part of the above | trivial | small | no `2^k` per-block tables; only feasible entries are stored |
 | Precomputed pair states + u64 presence/adjacency BFS | ~1.05–1.15x | low | medium | no per-(mask, local-node) presence recomputation; prerequisite for blocks |
 | Block compression | **2.4x / 3.1x** | medium | medium-large | DP steps become blocks, not columns |
 | Incident-only invalidation | not visible in one call; large in tree search | trivial | small | re-estimation only invalidates its own edge scores |
@@ -154,8 +165,10 @@ impl Reestimator<'_, T, AA> {
 
 `ReestimateResult` is the single-node result; `SetReestimateResult` carries the
 local objective and the new mappings in the order of the `nodes` argument.
-`reestimate_nodes` accepts a connected set of up to `MAX_SET_NODES = 8` nodes
-(the Dollo rule is local to `S ∪ N(S)`); disconnected sets are rejected.
+`reestimate_nodes` accepts up to `MAX_SET_NODES = 16` nodes. Connected sets use
+the local Dollo rule; disconnected sets use the global insertion count. The
+encoded DP state is a `u64`, so very long paths hit the `2·E + contexts ≤ 63`
+guard (about 15 nodes on a caterpillar with `E ≈ 2k`).
 
 ## After an NNI
 
@@ -173,6 +186,10 @@ with the joint DP. Other topology changes (SPR) remain unsupported.
   connected paths of three and four nodes (with and without the root).
 - The path Dollo rule rejects two insertions, a deletion followed by a
   reinsertion, and an insertion wholly inside the path without a fixed anchor.
+- The global Dollo rule repairs two insertions at opposite ends of the tree
+  (two nodes distance three apart), and the result matches brute force.
+- Paths are exhaustively checked up to eight nodes, and the candidate mask count
+  is `1 + k(k+1)/2` for `k = 1..15`.
 - The pair Dollo rule equals the TKF92 `DOLLO_ASSIGNMENTS` table for the binary
   quartet.
 - Re-estimating a pair never decreases the full log-likelihood on feasible
@@ -201,22 +218,22 @@ Single pair:
 
 | dataset | columns | transducer joint pair | TKF92 pair |
 | --- | ---: | ---: | ---: |
-| 381 taxa, ASR by builder | 252 | **13.8 us** | 63.2 us |
-| TKF92 simulation | 376 | 66.8 us | 91.7 us |
-| simulation x10 | 3 760 | 672 us | 921 us |
-| simulation x40 | 15 040 | 2.65 ms | 3.77 ms |
+| 381 taxa, ASR by builder | 252 | **14.7 us** | 63.1 us |
+| TKF92 simulation | 376 | 69.3 us | 91.6 us |
+| simulation x10 | 3 760 | 689 us | 915 us |
+| simulation x40 | 15 040 | 2.71 ms | 3.75 ms |
 
 All candidate pairs (one full pass):
 
 | dataset | pairs | transducer | TKF92 |
 | --- | ---: | ---: | ---: |
-| 381 taxa, ASR by builder | 189 | **2.92 ms** | 12.53 ms |
-| TKF92 simulation | 2 | 55.7 us | 161 us |
-| simulation x10 | 2 | 514 us | 1.61 ms |
-| simulation x40 | 2 | 2.01 ms | 6.54 ms |
+| 381 taxa, ASR by builder | 189 | **3.10 ms** | 12.55 ms |
+| TKF92 simulation | 2 | 57.3 us | 160 us |
+| simulation x10 | 2 | 529 us | 1.59 ms |
+| simulation x40 | 2 | 2.06 ms | 6.51 ms |
 
-The joint pair DP is ~4.3–4.6x faster than the TKF92 quartet DP on the large
-tree and ~2.9–3.3x faster per full pass on the simulation. Before the pair
+The joint pair DP is ~4.0–4.3x faster than the TKF92 quartet DP on the large
+tree and ~2.8–3.2x faster per full pass on the simulation. Before the pair
 anchor rule (connectivity only) the simulation was ~1.25x slower: the TKF92
 quartet rule prunes the `(v1, v2)` assignments much more aggressively on
 gap-rich data.
@@ -224,21 +241,23 @@ gap-rich data.
 ### Path length
 
 A separate group re-estimates a connected path of `k` nodes on a 200-column
-caterpillar with six internal chain nodes (`R - I6 - ... - I1`). `k=1` is the
-single-node DP, `k>=2` the joint path DP; `k=7` includes the root.
+caterpillar with fourteen internal chain nodes (`R - I14 - ... - I1`). `k=1` is
+the single-node DP, `k>=2` the joint path DP; `k=15` includes the root.
 
-| path length `k` | time |
-| ---: | ---: |
-| 1 | 10.0 us |
-| 2 | 15.5 us |
-| 3 | 27.6 us |
-| 4 | 36.7 us |
-| 5 | 58.9 us |
-| 6 | 94.9 us |
-| 7 | 172.5 us |
+| path length `k` | time | | path length `k` | time |
+| ---: | ---: | --- | ---: | ---: |
+| 1 | 10.6 us | | 9 | 105 us |
+| 2 | 18.4 us | | 10 | 129 us |
+| 3 | 27.2 us | | 11 | 163 us |
+| 4 | 30.8 us | | 12 | 197 us |
+| 5 | 42.1 us | | 13 | 243 us |
+| 6 | 52.0 us | | 14 | 295 us |
+| 7 | 66.4 us | | 15 | 360 us |
+| 8 | 83.7 us | | | |
 
-The cost grows roughly 1.8x per added node (17x from `k=1` to `k=7`), driven by
-the number of feasible masks (about `O(k^2)`) and the reachable carry states. It
-is not exponential in practice because Dollo keeps the present set contiguous,
-and the DP only visits reachable states. The path benchmark is transducer-only:
-the TKF92 re-estimator is hard-wired to a quartet.
+The cost is now ~1.2–1.3x per added node (32x from `k=1` to `k=15`, where `2^15`
+would be 32768x). Dollo keeps the present set contiguous, so a path has only
+`1 + k(k+1)/2` assignments per column and only those are generated and stored;
+the remaining growth comes from the reachable carry/context states. Longer paths
+hit the `u64` state-key guard (`2·E + contexts <= 63`). The path benchmark is
+transducer-only: the TKF92 re-estimator is hard-wired to a quartet.

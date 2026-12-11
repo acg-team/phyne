@@ -45,7 +45,7 @@ const N_PAIR_STATES: usize = 3;
 /// Number of machine states: the three `PairState` classes and [`NOT_STARTED`].
 const N_MACHINE_STATES: u64 = 4;
 /// Upper bound on the number of jointly re-estimated nodes.
-const MAX_SET_NODES: usize = 8;
+const MAX_SET_NODES: usize = 16;
 /// Upper bound on the size of the Dollo neighbourhood `S ∪ N(S)` (bitmask).
 const MAX_LOCAL_NODES: usize = 64;
 
@@ -137,12 +137,16 @@ struct NodeSetContext {
     priors: Vec<NodePriorState>,
     /// Constant part of the objective (empty-sequence prior contributions).
     potential_base: f64,
-    /// `pair_states[(block * n_masks + mask) * n_edges + edge]`;
-    /// [`NO_PAIR_STATE`] marks an edge that emits nothing in that block (both
-    /// endpoints absent).
+    /// Feasible masks of all blocks, flattened. Block `b` owns
+    /// `masks[mask_starts[b]..mask_starts[b + 1]]`.
+    masks: Vec<u32>,
+    /// `pair_states[index * n_edges + edge]` for `masks[index]`;
+    /// [`NO_PAIR_STATE`] marks an edge that emits nothing in that block.
     pair_states: Vec<u8>,
-    /// `feasible[block * n_masks + mask]`: whether `mask` satisfies Dollo.
-    feasible: Vec<bool>,
+    /// Mask-only prior contribution for `masks[index]`.
+    mask_prior_add: Vec<f64>,
+    /// Start index of every block in `masks`, plus the total length.
+    mask_starts: Vec<usize>,
     /// Start column of every block, plus the number of columns as a final entry.
     /// A block is a maximal run of columns in which the fixed neighbours (and
     /// hence, for a fixed mask, every edge) have a constant presence pattern.
@@ -150,10 +154,6 @@ struct NodeSetContext {
     /// Whether any prior has persistent context bits. When false the whole prior
     /// contribution only depends on the mask.
     has_dynamic_contexts: bool,
-    /// `static_prior_add[mask]`: mask-only part of the prior contribution, i.e.
-    /// the part from priors whose context is static.
-    static_prior_add: Vec<f64>,
-    n_masks: usize,
     n_edges: usize,
     n_columns: usize,
     n_blocks: usize,
@@ -210,6 +210,30 @@ fn mask_is_feasible(
     !require_fixed_anchor || present & variable_mask == 0 || present & !variable_mask != 0
 }
 
+/// Number of insertions (gains) inside `S` for a presence pattern: an edge is
+/// an insertion when the parent is absent and the child is present; a present
+/// root also counts as an insertion because it has no parent.
+fn local_insertions(
+    present: u64,
+    local_edges: &[(usize, usize)],
+    root_local: Option<usize>,
+) -> usize {
+    let mut insertions = 0;
+    if let Some(root) = root_local {
+        if present & (1u64 << root) != 0 {
+            insertions += 1;
+        }
+    }
+    for &(parent, child) in local_edges {
+        let parent_has_char = present & (1u64 << parent) != 0;
+        let child_has_char = present & (1u64 << child) != 0;
+        if !parent_has_char && child_has_char {
+            insertions += 1;
+        }
+    }
+    insertions
+}
+
 /// Whether the nodes induce a connected subgraph of the tree (a path or a
 /// connected subtree). The Dollo rule works on the connected neighbourhood
 /// `S ∪ N(S)`, so only connected sets are supported for joint re-estimation.
@@ -243,6 +267,67 @@ fn nodes_form_connected_set(tree: &Tree, nodes: &[NodeIdx]) -> bool {
     true
 }
 
+/// Candidate presence masks of `S`.
+///
+/// For a connected path, Dollo keeps the present nodes contiguous, so only the
+/// empty mask and the `O(k^2)` intervals of the path are candidates. For a
+/// branching connected set, disconnected sets or a single node, all `2^k` masks
+/// are candidates (the number of nodes is capped, so this stays small).
+fn candidate_masks(tree: &Tree, nodes: &[NodeIdx], connected: bool) -> Vec<u32> {
+    let k = nodes.len();
+    let all_masks = || (0..(1u32 << k)).collect::<Vec<_>>();
+    if !connected || k < 3 {
+        return all_masks();
+    }
+    let mut adjacency = vec![Vec::new(); k];
+    for i in 0..k {
+        for j in (i + 1)..k {
+            if tree.parent(&nodes[i]) == Some(nodes[j]) || tree.parent(&nodes[j]) == Some(nodes[i])
+            {
+                adjacency[i].push(j);
+                adjacency[j].push(i);
+            }
+        }
+    }
+    if adjacency.iter().any(|neighbours| neighbours.len() > 2) {
+        return all_masks();
+    }
+    // Walk the simple path from an endpoint.
+    let start = (0..k)
+        .find(|&index| adjacency[index].len() <= 1)
+        .unwrap_or(0);
+    let mut order = Vec::with_capacity(k);
+    let mut previous = usize::MAX;
+    let mut current = start;
+    while order.len() < k {
+        order.push(current);
+        let next = adjacency[current]
+            .iter()
+            .copied()
+            .find(|&neighbour| neighbour != previous);
+        match next {
+            Some(neighbour) => {
+                previous = current;
+                current = neighbour;
+            }
+            None => break,
+        }
+    }
+    if order.len() != k {
+        return all_masks();
+    }
+    let mut masks = Vec::with_capacity(k * (k + 1) / 2 + 1);
+    masks.push(0);
+    for start in 0..k {
+        let mut mask = 0u32;
+        for &position in &order[start..] {
+            mask |= 1u32 << position;
+            masks.push(mask);
+        }
+    }
+    masks
+}
+
 impl NodeSetContext {
     fn new<T: Transducer, AA: AncestralAlignment>(
         phylo: &PhyloInfo<AA>,
@@ -273,12 +358,7 @@ impl NodeSetContext {
 
         let tree = &phylo.tree;
         let n_columns = phylo.msa.len();
-        if nodes.len() > 1 && !nodes_form_connected_set(tree, nodes) {
-            bail!(
-                AncestralAlignment,
-                "joint re-estimation requires the nodes to form a connected path, got {nodes:?}"
-            );
-        }
+        let connected = nodes.len() == 1 || nodes_form_connected_set(tree, nodes);
 
         // Every edge incident to `S`, identified (and cached) by its child.
         let mut edge_children: Vec<NodeIdx> = Vec::new();
@@ -335,7 +415,6 @@ impl NodeSetContext {
             .collect();
 
         let n_edges = edge_machines.len();
-        let n_masks = 1usize << nodes.len();
         // For a pair, use the TKF92 quartet rule: the present set must be
         // connected and, if either re-estimated node is present, at least one
         // fixed neighbour must be present as well (no isolated gain inside the
@@ -383,52 +462,82 @@ impl NodeSetContext {
         // character. Within a block every fixed presence bit is constant, so for
         // a fixed mask the pair state of every edge is constant too. The DP can
         // therefore apply one block transition of length `len` instead of `len`
-        // identical column transitions.
+        // identical column transitions. For a disconnected set the Dollo rule is
+        // global, so blocks also need every other sequence to be constant (the
+        // number of insertions in the fixed rest is then constant per block).
+        let global_dollo = !connected;
         let mut block_starts: Vec<usize> = Vec::new();
         if n_columns > 0 {
-            block_starts.push(0);
-            for column in 1..n_columns {
-                if fixed_present[column] != fixed_present[column - 1] {
-                    block_starts.push(column);
+            if global_dollo {
+                let mut is_boundary = vec![false; n_columns + 1];
+                is_boundary[0] = true;
+                is_boundary[n_columns] = true;
+                for map in phylo
+                    .msa
+                    .ancestral_maps()
+                    .values()
+                    .chain(phylo.msa.leaf_maps().values())
+                {
+                    let mut previous = map[0].is_some();
+                    for column in 1..n_columns {
+                        let current = map[column].is_some();
+                        if current != previous {
+                            is_boundary[column] = true;
+                        }
+                        previous = current;
+                    }
                 }
+                block_starts = (0..=n_columns)
+                    .filter(|&column| is_boundary[column])
+                    .collect();
+            } else {
+                block_starts.push(0);
+                for column in 1..n_columns {
+                    if fixed_present[column] != fixed_present[column - 1] {
+                        block_starts.push(column);
+                    }
+                }
+                block_starts.push(n_columns);
             }
-            block_starts.push(n_columns);
         }
         let n_blocks = block_starts.len().saturating_sub(1);
         let block_fixed: Vec<u64> = (0..n_blocks)
             .map(|block| fixed_present[block_starts[block]])
             .collect();
 
-        // Precompute Dollo feasibility and the emitted pair state of every edge
-        // for every (block, mask), so neither is recomputed in the DP loop.
-        let mut pair_states = vec![NO_PAIR_STATE; n_blocks * n_masks * n_edges];
-        let mut feasible = vec![false; n_blocks * n_masks];
-        for block in 0..n_blocks {
-            let fixed = block_fixed[block];
-            for mask in 0..n_masks {
-                let present = fixed | mask as u64;
-                let is_feasible = mask_is_feasible(
-                    present,
-                    &adjacency,
-                    (1u64 << nodes.len()) - 1,
-                    require_fixed_anchor,
-                );
-                feasible[block * n_masks + mask] = is_feasible;
-                if !is_feasible {
-                    continue;
-                }
-                let base = (block * n_masks + mask) * n_edges;
-                for (edge, (parent, child)) in local_edges.iter().enumerate() {
-                    let parent_has_char = present & (1u64 << parent) != 0;
-                    let child_has_char = present & (1u64 << child) != 0;
-                    pair_states[base + edge] =
-                        match PairState::from_presence(parent_has_char, child_has_char) {
-                            Some(state) => state as u8,
-                            None => NO_PAIR_STATE,
-                        };
-                }
-            }
-        }
+        // Insertions already present in the fixed rest (edges with no endpoint
+        // in `S`, plus a fixed root) for every block. Only used by the global
+        // Dollo rule for disconnected sets.
+        let rest_insertions: Vec<usize> = if global_dollo {
+            (0..n_blocks)
+                .map(|block| {
+                    let column = block_starts[block];
+                    let mut insertions = 0;
+                    for node in tree.postorder() {
+                        let node_is_variable = nodes.contains(node);
+                        if node == &tree.root {
+                            if !node_is_variable && mapping(phylo, node)[column].is_some() {
+                                insertions += 1;
+                            }
+                            continue;
+                        }
+                        let parent = tree.parent(node).expect("non-root node has a parent");
+                        if node_is_variable || nodes.contains(&parent) {
+                            continue;
+                        }
+                        if mapping(phylo, &parent)[column].is_none()
+                            && mapping(phylo, node)[column].is_some()
+                        {
+                            insertions += 1;
+                        }
+                    }
+                    insertions
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let root_local = nodes.iter().position(|node| node == &tree.root);
 
         let mut priors = Vec::with_capacity(nodes.len());
         let mut potential_base = 0.0;
@@ -487,28 +596,70 @@ impl NodeSetContext {
         let has_dynamic_contexts = priors
             .iter()
             .any(|prior| prior.root_bits > 0 || prior.parent_bits > 0);
-        let static_prior_add: Vec<f64> = (0..n_masks)
-            .map(|mask| {
-                let mut add = 0.0;
+
+        // Only generate Dollo-valid masks: for a path they are the contiguous
+        // intervals of the path, which avoids enumerating all `2^k` masks. The
+        // feasible entries of all blocks are flattened into `masks`; storing the
+        // pair states and the mask-only prior contribution alongside them avoids
+        // any `2^k` table.
+        let candidates = candidate_masks(tree, nodes, connected);
+        let variable_mask = (1u64 << nodes.len()) - 1;
+        let mut masks: Vec<u32> = Vec::new();
+        let mut pair_states: Vec<u8> = Vec::new();
+        let mut mask_prior_add: Vec<f64> = Vec::new();
+        let mut mask_starts: Vec<usize> = Vec::with_capacity(n_blocks + 1);
+        for (block, &fixed) in block_fixed.iter().enumerate() {
+            mask_starts.push(masks.len());
+            for &mask in &candidates {
+                let present = fixed | mask as u64;
+                let is_feasible = if global_dollo {
+                    let rest = rest_insertions[block];
+                    if rest > 1 {
+                        bail!(
+                            AncestralAlignment,
+                            "the fixed part already has {rest} insertions in a column; \
+                             cannot satisfy Dollo"
+                        );
+                    }
+                    rest + local_insertions(present, &local_edges, root_local) == 1
+                } else {
+                    mask_is_feasible(present, &adjacency, variable_mask, require_fixed_anchor)
+                };
+                if !is_feasible {
+                    continue;
+                }
+                masks.push(mask);
+                let mut static_add = 0.0;
                 for (index, prior) in priors.iter().enumerate() {
                     if mask & (1 << index) != 0 {
-                        add += prior.root_static + prior.parent_static;
+                        static_add += prior.root_static + prior.parent_static;
                     }
                 }
-                add
-            })
-            .collect();
+                mask_prior_add.push(static_add);
+                for (parent, child) in &local_edges {
+                    let parent_has_char = present & (1u64 << parent) != 0;
+                    let child_has_char = present & (1u64 << child) != 0;
+                    pair_states.push(
+                        match PairState::from_presence(parent_has_char, child_has_char) {
+                            Some(state) => state as u8,
+                            None => NO_PAIR_STATE,
+                        },
+                    );
+                }
+            }
+        }
+        mask_starts.push(masks.len());
 
         Ok(Self {
             machines: edge_machines,
             priors,
             potential_base,
+            masks,
             pair_states,
-            feasible,
+            mask_prior_add,
+            mask_starts,
             block_starts,
             has_dynamic_contexts,
-            static_prior_add,
-            n_masks,
             n_edges,
             n_columns,
             n_blocks,
@@ -624,7 +775,6 @@ fn repeat_prior_contribution(
 /// presence mask of every column.
 fn viterbi<T: Transducer>(context: &NodeSetContext, model: &T) -> Option<(f64, Vec<u32>)> {
     let n_edges = context.n_edges;
-    let n_masks = context.n_masks;
     let n_blocks = context.n_blocks;
     let mut carry = vec![NOT_STARTED; n_edges];
     let mut new_carry = vec![NOT_STARTED; n_edges];
@@ -667,14 +817,13 @@ fn viterbi<T: Transducer>(context: &NodeSetContext, model: &T) -> Option<(f64, V
         }
         let len = context.block_starts[block + 1] - context.block_starts[block];
         let len_score = len as f64;
-        let feasible = &context.feasible[block * n_masks..(block + 1) * n_masks];
+        let mask_start = context.mask_starts[block];
+        let mask_end = context.mask_starts[block + 1];
         for entry in &previous {
             decode_state(entry.state, &mut carry, &mut contexts, &context.priors);
-            for (mask, &is_feasible) in feasible.iter().enumerate() {
-                if !is_feasible {
-                    continue;
-                }
-                let base = (block * n_masks + mask) * n_edges;
+            for index in mask_start..mask_end {
+                let mask = context.masks[index] as usize;
+                let base = index * n_edges;
                 new_carry.copy_from_slice(&carry);
                 let mut score = 0.0;
                 let mut feasible_path = true;
@@ -711,7 +860,7 @@ fn viterbi<T: Transducer>(context: &NodeSetContext, model: &T) -> Option<(f64, V
                     continue;
                 }
 
-                score += len_score * context.static_prior_add[mask];
+                score += len_score * context.mask_prior_add[index];
                 if context.has_dynamic_contexts {
                     next_contexts.copy_from_slice(&contexts);
                     for (index, prior) in context.priors.iter().enumerate() {
@@ -2068,6 +2217,51 @@ mod private_tests {
             adjacency[parent] |= 1u64 << child;
             adjacency[child] |= 1u64 << parent;
         }
+        let connected = nodes.len() == 1 || nodes_form_connected_set(&phylo.tree, nodes);
+        if !connected {
+            // Disconnected sets (e.g. the two ends of an SPR move) can have two
+            // insertions far apart, so the local rule cannot see the conflict.
+            // Enforce the global Dollo count instead: exactly one insertion in
+            // the whole tree per column.
+            let presence = |node: &NodeIdx, site: usize| -> bool {
+                match nodes.iter().position(|candidate| candidate == node) {
+                    Some(variable) => assignments[variable].contains(site),
+                    None => crate::transducer::indel_cost::mapping(phylo, node)[site].is_some(),
+                }
+            };
+            for site in 0..phylo.msa.len() {
+                let mut rest = 0usize;
+                for node in phylo.tree.postorder() {
+                    let node_is_variable = nodes.contains(node);
+                    if node == &phylo.tree.root {
+                        if !node_is_variable && presence(node, site) {
+                            rest += 1;
+                        }
+                        continue;
+                    }
+                    let parent = phylo.tree.parent(node).expect("non-root has a parent");
+                    if node_is_variable || nodes.contains(&parent) {
+                        continue;
+                    }
+                    if !presence(&parent, site) && presence(node, site) {
+                        rest += 1;
+                    }
+                }
+                let mut local = 0usize;
+                if nodes.contains(&phylo.tree.root) && presence(&phylo.tree.root, site) {
+                    local += 1;
+                }
+                for (parent, child) in &edges {
+                    if !presence(parent, site) && presence(child, site) {
+                        local += 1;
+                    }
+                }
+                if rest + local != 1 {
+                    return false;
+                }
+            }
+            return true;
+        }
         let variable_mask = (1u64 << nodes.len()) - 1;
         let require_fixed_anchor = nodes.len() > 1;
         for site in 0..phylo.msa.len() {
@@ -2495,6 +2689,42 @@ mod private_tests {
         check_nodes(alifritz_seq_len(), phylo, &["I1", "I2", "I3"]);
     }
 
+    /// A chain `U - X - Y - Z` with `U` and `Z` distance three apart. Column 0
+    /// initially has an insertion at `U` and at the root `Z`, i.e. two
+    /// insertions far apart that the local rule cannot see.
+    fn disconnected_phylo() -> PhyloInfo<MASA> {
+        let tree = tree!("((((A:1.0,B:1.0)U:1.0,C:1.0)X:1.0,D:1.0)Y:1.0,E:1.0)Z;");
+        let seqs = Sequences::new_unchecked(vec![
+            record!("Z", b"AA"),
+            record!("Y", b"AA"),
+            record!("X", b"--"),
+            record!("U", b"A-"),
+            record!("E", b"--"),
+            record!("D", b"--"),
+            record!("C", b"--"),
+            record!("B", b"--"),
+            record!("A", b"--"),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        PhyloInfo { msa, tree }
+    }
+
+    /// Two nodes far apart (the ends of an SPR move) are checked against the
+    /// global Dollo count, because the local rule cannot see an insertion at
+    /// the other end of the tree.
+    #[test]
+    fn disconnected_nodes_use_global_dollo() {
+        let phylo = disconnected_phylo();
+        let nodes = [phylo.tree.by_id("U").idx, phylo.tree.by_id("Z").idx];
+        let original: Vec<FixedBitSet> = nodes
+            .iter()
+            .map(|node| bitset_from_mapping(phylo.msa.ancestral_map(node)))
+            .collect();
+        assert!(!is_dollo_feasible_set(&phylo, &nodes, &original));
+        check_nodes(MyTKFTransducer::default(), phylo.clone(), &["U", "Z"]);
+        check_nodes(alifritz(), phylo, &["U", "Z"]);
+    }
+
     /// Documents the semantics of the path Dollo rule: two insertions or a
     /// deletion followed by a reinsertion are rejected, and an insertion wholly
     /// inside the path needs a fixed anchor.
@@ -2517,5 +2747,101 @@ mod private_tests {
         assert!(!feasible((1 << 3) | (1 << 0) | (1 << 2) | (1 << 6)));
         // Insertion wholly inside the path, with no fixed neighbour present.
         assert!(!feasible(0b111));
+    }
+
+    /// A caterpillar with `n_internal` internal nodes on one chain
+    /// (`R - I_n - ... - I_1`) and an arbitrary aligned MSA on it.
+    fn caterpillar_path_phylo(n_internal: usize, n_columns: usize) -> PhyloInfo<MASA> {
+        let mut newick = "(L0:1.0,L1:1.0)I1".to_string();
+        for index in 2..=n_internal {
+            newick = format!("({newick}:1.0,L{index}:1.0)I{index}");
+        }
+        newick = format!("({newick}:1.0,L{}:1.0)R;", n_internal + 1);
+        let tree = crate::tree::tree_parser::from_newick(&newick)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let mut ids: Vec<String> = (0..=n_internal + 1)
+            .map(|index| format!("L{index}"))
+            .collect();
+        ids.extend((1..=n_internal).map(|index| format!("I{index}")));
+        ids.push("R".to_string());
+        let seqs = Sequences::new_unchecked(
+            ids.iter()
+                .enumerate()
+                .map(|(node, id)| {
+                    let sequence: Vec<u8> = (0..n_columns)
+                        .map(|column| {
+                            if (column + node) % 5 == 0 {
+                                b'-'
+                            } else {
+                                b"ACGT"[(column + node) % 4]
+                            }
+                        })
+                        .collect();
+                    record!(id.as_str(), &sequence)
+                })
+                .collect(),
+        );
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        PhyloInfo { msa, tree }
+    }
+
+    #[test]
+    fn path_candidate_masks_are_quadratic() {
+        for k in 1..=15 {
+            let phylo = caterpillar_path_phylo(k, 1);
+            let nodes: Vec<NodeIdx> = (1..=k)
+                .map(|index| phylo.tree.by_id(&format!("I{index}")).idx)
+                .collect();
+            let masks = candidate_masks(&phylo.tree, &nodes, true);
+            assert_eq!(masks.len(), 1 + k * (k + 1) / 2, "path length k={k}");
+        }
+    }
+
+    #[test]
+    fn reestimate_long_path_matches_the_objective() {
+        let model = MyTKFTransducer::default();
+        let phylo = caterpillar_path_phylo(12, 40);
+        let nodes: Vec<NodeIdx> = (1..=12)
+            .map(|index| phylo.tree.by_id(&format!("I{index}")).idx)
+            .collect();
+        let mut cost = TransducerIndelCostBuilder::new(model.clone(), phylo).build();
+        let initial: Vec<FixedBitSet> = nodes
+            .iter()
+            .map(|node| bitset_from_mapping(cost.phylo().msa.ancestral_map(node)))
+            .collect();
+        let input_feasible = is_dollo_feasible_set(cost.phylo(), &nodes, &initial);
+        let before = cost.logl();
+        let result = cost.reestimate_nodes(&nodes).unwrap();
+        let after = cost.logl();
+        if input_feasible {
+            assert!(
+                after >= before - 1e-9,
+                "long path re-estimation decreased the logl: {before} -> {after}"
+            );
+        }
+        let assignments: Vec<FixedBitSet> = result
+            .mappings
+            .iter()
+            .map(|(_, mapping)| bitset_from_mapping(mapping))
+            .collect();
+        assert_relative_eq!(
+            result.logl,
+            set_objective(cost.phylo(), &model, &nodes, &assignments, Accum::Forward),
+            epsilon = 1e-8
+        );
+        let second = cost.reestimate_nodes(&nodes).unwrap();
+        assert_relative_eq!(second.logl, result.logl, epsilon = 1e-9);
+        assert_eq!(second.mappings, result.mappings);
+    }
+
+    /// Eight-node path against exhaustive search on a two-column alignment.
+    #[test]
+    fn reestimate_path_with_eight_nodes_matches_brute_force() {
+        let phylo = caterpillar_path_phylo(8, 2);
+        let ids: Vec<String> = (1..=8).map(|index| format!("I{index}")).collect();
+        let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        check_nodes(MyTKFTransducer::default(), phylo, &id_refs);
     }
 }

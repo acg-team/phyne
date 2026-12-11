@@ -219,7 +219,7 @@ fn caterpillar_phylo(n_internal: usize, n_columns: usize) -> PhyloInfo<MASA> {
 }
 
 fn bench_path_lengths(c: &mut Criterion) {
-    let n_internal = 6;
+    let n_internal = 14;
     let n_columns = 200;
     let phylo = caterpillar_phylo(n_internal, n_columns);
     eprintln!("path benchmark: {n_internal} internal chain nodes, {n_columns} columns");
@@ -227,7 +227,7 @@ fn bench_path_lengths(c: &mut Criterion) {
     group
         .sample_size(10)
         .warm_up_time(Duration::from_millis(500))
-        .measurement_time(Duration::from_secs(3));
+        .measurement_time(Duration::from_secs(2));
 
     for k in 1..=n_internal + 1 {
         let mut nodes: Vec<NodeIdx> = (1..=k.min(n_internal))
