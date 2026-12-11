@@ -436,7 +436,11 @@ impl<'a, T: Transducer, AA: AncestralAlignment> Reestimator<'a, T, AA> {
         };
         let result =
             reestimate_with_machines(&mut self.cost.phylo, &self.cost.model, node, &machines)?;
-        self.cost.info.borrow_mut().invalidate();
+        let children = self.cost.phylo.tree.children(node);
+        self.cost
+            .info
+            .borrow_mut()
+            .invalidate_incident(node, children);
         Ok(result)
     }
 }

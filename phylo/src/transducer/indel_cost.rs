@@ -67,9 +67,14 @@ impl TransducerModelInfo {
         }
     }
 
-    /// Marks all cached edge scores as stale (the MSA changed).
-    pub(super) fn invalidate(&mut self) {
-        self.ln_edge_valid.clear();
+    /// Marks the edge scores that can change when `node`'s sequence changes: the
+    /// edge above `node` and the edges to `node`'s children. All other edges only
+    /// depend on their own (unchanged) endpoints and stay valid.
+    pub(super) fn invalidate_incident(&mut self, node: &NodeIdx, children: &[NodeIdx]) {
+        self.ln_edge_valid.set(usize::from(node), false);
+        for child in children {
+            self.ln_edge_valid.set(usize::from(child), false);
+        }
     }
 
     /// Returns the `(node, machine)` pairs needed to re-estimate `node`, reusing
@@ -388,5 +393,38 @@ mod private_tests {
         cost.set_param(2, 0.3);
         assert_eq!(cost.info.borrow().ln_edge_valid.ones().count(), 0);
         assert_eq!(cost.info.borrow().machines_valid.ones().count(), 0);
+    }
+
+    #[test]
+    fn reestimation_only_invalidates_incident_edges() {
+        let tree = tree!("(((A:1.0,B:1.0)I1:1.0,C:1.0)I2:1.0,D:1.0)R;");
+        let seqs = Sequences::new_unchecked(vec![
+            record!("R", b"-AA-"),
+            record!("I2", b"AAAA"),
+            record!("I1", b"AAAA"),
+            record!("A", b"A-A-"),
+            record!("B", b"-AA-"),
+            record!("C", b"AA--"),
+            record!("D", b"-A-A"),
+        ]);
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        let phylo = PhyloInfo { msa, tree };
+        let mut cost =
+            TransducerIndelCostBuilder::new(MyTKFTransducer::new(&[1.0, 1.1, 0.5]), phylo).build();
+        cost.logl();
+
+        let i1 = cost.phylo().tree.by_id("I1").idx;
+        cost.reestimate_node(&i1).unwrap();
+
+        let id = |name: &str| usize::from(cost.phylo().tree.by_id(name).idx);
+        let info = cost.info.borrow();
+        // `I1` and its children `A`, `B` depend on `I1`'s sequence.
+        for name in ["I1", "A", "B"] {
+            assert!(!info.ln_edge_valid[id(name)], "{name} should be invalid");
+        }
+        // Everything else only depends on its own unchanged endpoints.
+        for name in ["I2", "C", "D"] {
+            assert!(info.ln_edge_valid[id(name)], "{name} should stay valid");
+        }
     }
 }
