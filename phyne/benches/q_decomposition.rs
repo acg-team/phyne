@@ -4,7 +4,7 @@ use std::time::Duration;
 use criterion::measurement::Measurement;
 use criterion::{criterion_group, criterion_main, BenchmarkGroup, Criterion};
 
-use phyne::evolutionary_models::{EvoModel, FreqVector};
+use phyne::evolutionary_models::EvoModel;
 use phyne::substitution_models::{
     QMatrix, SubstModel, BLOSUM, GTR, HIVB, HKY, JC69, K80, TN93, WAG,
 };
@@ -20,13 +20,6 @@ mod helpers;
 
 const TIMES: [f64; 7] = [0.001, 0.01, 0.05, 0.1, 0.5, 1.0, 2.0];
 
-/// Rotate the frequencies so the values stay valid but change their order.
-fn rotate_frequencies(freqs: &FreqVector) -> FreqVector {
-    let mut vec_freqs = freqs.data.as_vec().clone();
-    let last = vec_freqs.pop().unwrap();
-    vec_freqs.insert(0, last);
-    FreqVector::from(vec_freqs)
-}
 
 /// Benchmarks the computation of the substitution probability matrix for model `Q`, registering
 /// a single benchmark in `group` under `name` that computes it for all of [`TIMES`] per iteration.
@@ -35,7 +28,7 @@ fn bench_q_decomposition<Q: QMatrix + Default, M: Measurement>(
     name: &str,
 ) {
     let mut model = SubstModel::<Q>::default();
-    let mut freqs = model.freqs().clone();
+    let freqs = model.freqs().clone();
     group.bench_function(name, |b| {
         let _ = model.set_freqs(freqs.clone());
         b.iter(|| {
@@ -43,7 +36,6 @@ fn bench_q_decomposition<Q: QMatrix + Default, M: Measurement>(
                 black_box(model.p(black_box(t)));
             }
         });
-        freqs = rotate_frequencies(&freqs);
     });
 }
 
