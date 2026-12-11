@@ -206,7 +206,7 @@ impl<Q: QMatrix> EvoModel for SubstModel<Q> {
 
         // fallback in case decomposition doesnt work
         let Some(decomposition) = &self.decomposition else {
-            return (self.q().clone() * time).exp();
+            return (self.q() * time).exp();
         };
 
         // scale output by labmda * time
