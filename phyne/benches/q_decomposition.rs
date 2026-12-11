@@ -20,9 +20,14 @@ mod helpers;
 
 const TIMES: [f64; 7] = [0.001, 0.01, 0.05, 0.1, 0.5, 1.0, 2.0];
 
-
-/// Benchmarks the computation of the substitution probability matrix for model `Q`, registering
-/// a single benchmark in `group` under `name` that computes it for all of [`TIMES`] per iteration.
+/// Benchmarks a batch of transition probability matrices `P(t)` for model `Q`, registering one benchmark in `group`
+/// under `name`.
+///
+/// Each iteration resets the model frequencies once and computes `P(t)` for 399 branch lengths (the seven values in
+/// [`TIMES`] repeated 57 times) simulating the likelihood computation on a tree with 200 tips.
+/// In the default build, resetting frequencies recomputes the Q decomposition; with `no-q-decomposition`, `p` uses the
+/// matrix exponential fallback (`nalgebra::exp(Q * t)`). This measures the combined model refresh and `P` matrix
+/// computation workload, not either operation in isolation.
 fn bench_q_decomposition<Q: QMatrix + Default, M: Measurement>(
     group: &mut BenchmarkGroup<M>,
     name: &str,
