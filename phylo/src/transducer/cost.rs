@@ -23,7 +23,7 @@ use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::FreqVector;
 use crate::transducer::{
-    ln_path_score, Accum, EdgeMachine, ModelParams, PairState, ReestimateResult, Transducer,
+    ln_path_score, Accum, EdgeMachine, PairState, ReestimateResult, Transducer, TransducerParams,
 };
 use crate::tree::NodeIdx;
 use crate::tree::NodeIdx::{Internal, Leaf};

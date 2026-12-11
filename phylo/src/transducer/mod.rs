@@ -21,7 +21,6 @@
 use std::fmt::Display;
 
 use crate::alignment::Mapping;
-use crate::likelihood::ParamRange;
 
 mod cost;
 pub use cost::*;
@@ -29,6 +28,10 @@ mod dp;
 pub use dp::{ln_path_score, logsumexp, Accum};
 mod machine;
 pub use machine::{EdgeMachine, PairState};
+mod params;
+pub use params::TransducerParams;
+mod prior;
+pub use prior::NodePrior;
 
 mod reestimate;
 pub use reestimate::{ReestimateResult, Reestimator};
@@ -37,25 +40,6 @@ pub use reestimate::{ReestimateResult, Reestimator};
 /// rest of the TKF models in [`crate::tkf_model::transducer`].
 pub use crate::tkf_model::transducer as tkf;
 
-/// The parameters of a transducer model, in a fixed, typed layout.
-///
-/// Strategies ([`PairMachine`], [`NodePrior`]) are handed this typed value, so a
-/// machine and its priors cannot disagree about the index layout. The optimisers
-/// see the flat slice from [`ModelParams::as_slice`].
-pub trait ModelParams: Clone + Display {
-    /// Builds the parameters from the optimiser's flat slice, validating them.
-    fn from_slice(params: &[f64]) -> Self;
-
-    /// The flat parameter vector used by the optimisers.
-    fn as_slice(&self) -> &[f64];
-
-    /// Sets the parameter at `idx`.
-    fn set(&mut self, idx: usize, value: f64);
-
-    /// The valid range for the parameter at `idx`, inclusive.
-    fn range(&self, idx: usize) -> ParamRange;
-}
-
 /// Strategy that builds the [`EdgeMachine`] for a branch of a given length.
 ///
 /// Implementors describe a family of pair transducers; the parameters are owned
@@ -63,65 +47,10 @@ pub trait ModelParams: Clone + Display {
 /// usually stateless.
 pub trait PairMachine: Clone + Display {
     /// The parameter layout this strategy interprets.
-    type Params: ModelParams;
+    type Params: TransducerParams;
 
     /// Builds the conditional [`EdgeMachine`] for a branch of length `time`.
     fn for_edge(&self, time: f64, params: &Self::Params) -> EdgeMachine;
-}
-
-/// A prior (or normaliser) over a node's sequence, expressed as a linear
-/// potential: an empty sequence contributes `base`, the first character of a
-/// "unit" contributes `start`, and every further character contributes `step`.
-///
-/// The same trait is used for the root prior and for the edge parent prior
-/// (normaliser); the two are independent, so they can be different types. The
-/// parameters are owned by the [`Transducer`] and passed in on every call.
-pub trait NodePrior: Clone + Display {
-    /// The parameter layout this prior interprets.
-    type Params: ModelParams;
-
-    /// Prior of a complete observed sequence, given the node's mapping.
-    ///
-    /// The mapping encodes the node's presence pattern (`Some` = a character at
-    /// that alignment column); each prior decides how to summarise it, e.g. via
-    /// the fragment lengths or the sequence length.
-    fn ln_prior(&self, mapping: &Mapping, params: &Self::Params) -> f64;
-
-    /// Contribution of an empty sequence.
-    fn base(&self, params: &Self::Params) -> f64;
-
-    /// Contribution of the first character of a unit.
-    fn start(&self, params: &Self::Params) -> f64;
-
-    /// Contribution of every further character of a unit.
-    fn step(&self, params: &Self::Params) -> f64;
-
-    /// Number of persistent context bits this prior needs across columns.
-    /// Stateless priors override this to `0`.
-    fn context_bits(&self) -> usize {
-        1
-    }
-
-    /// Advances the persistent context by one column and returns the new value.
-    ///
-    /// The prior decides what the bit means: the previous column's presence
-    /// (fragment-based priors) or whether any character has been placed yet
-    /// (sequence-length priors).
-    fn next_context(&self, prev_context: usize, has_char: bool) -> usize;
-
-    /// Weight of a character at a column, given the persistent context.
-    ///
-    /// Gaps contribute nothing; the empty-sequence contribution is
-    /// [`NodePrior::base`]. The default pays `start` on the first character of a
-    /// unit (context bit 0 clear) and `step` afterwards, but a prior with more
-    /// context bits or another rule can override it.
-    fn increment(&self, prev_context: usize, params: &Self::Params) -> f64 {
-        if prev_context & 1 == 0 {
-            self.start(params)
-        } else {
-            self.step(params)
-        }
-    }
 }
 
 /// A pluggable evolutionary indel model represented as a conditionally-normalised
@@ -133,7 +62,7 @@ pub trait NodePrior: Clone + Display {
 /// of a pairwise alignment is done generically by [`ln_path_score`].
 pub trait Transducer: Clone + Display {
     /// The model parameters, in the typed layout the strategies expect.
-    type Params: ModelParams;
+    type Params: TransducerParams;
 
     /// The pair-machine strategy that builds the conditionally-normalised
     /// [`EdgeMachine`] for a branch length (`P(child | parent)`).
@@ -219,7 +148,7 @@ pub trait Transducer: Clone + Display {
 #[derive(Clone)]
 pub struct ComposedTransducer<M, R, P, S>
 where
-    S: ModelParams,
+    S: TransducerParams,
     M: PairMachine<Params = S>,
     R: NodePrior<Params = S>,
     P: NodePrior<Params = S>,
@@ -232,7 +161,7 @@ where
 
 impl<M, R, P, S> ComposedTransducer<M, R, P, S>
 where
-    S: ModelParams,
+    S: TransducerParams,
     M: PairMachine<Params = S>,
     R: NodePrior<Params = S>,
     P: NodePrior<Params = S>,
@@ -255,7 +184,7 @@ where
 
 impl<M, R, P, S> Transducer for ComposedTransducer<M, R, P, S>
 where
-    S: ModelParams,
+    S: TransducerParams,
     M: PairMachine<Params = S>,
     R: NodePrior<Params = S>,
     P: NodePrior<Params = S>,
@@ -285,7 +214,7 @@ where
 
 impl<M, R, P, S> Display for ComposedTransducer<M, R, P, S>
 where
-    S: ModelParams,
+    S: TransducerParams,
     M: PairMachine<Params = S>,
     R: NodePrior<Params = S>,
     P: NodePrior<Params = S>,

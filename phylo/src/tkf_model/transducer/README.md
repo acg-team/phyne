@@ -247,7 +247,7 @@ substitution-aware character re-estimation (currently indel-only / wildcards).
 ## 7. Proposed traits (generic, composable)
 
 ```rust
-pub trait ModelParams {
+pub trait TransducerParams {
     fn params(&self) -> &[f64];
     fn set_param(&mut self, idx: usize, value: f64);
     fn param_range(&self, idx: usize) -> ParamRange;
@@ -272,8 +272,8 @@ pub trait RootPrior {
 }
 
 pub trait Transducer:
-    EdgeProbability + EdgeNormalizer + RootPrior + ModelParams + Clone + Display {}
-impl<T: EdgeProbability + EdgeNormalizer + RootPrior + ModelParams + Clone + Display>
+    EdgeProbability + EdgeNormalizer + RootPrior + TransducerParams + Clone + Display {}
+impl<T: EdgeProbability + EdgeNormalizer + RootPrior + TransducerParams + Clone + Display>
     Transducer for T {}
 ```
 

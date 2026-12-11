@@ -5,7 +5,7 @@ use std::fmt::Display;
 use crate::likelihood::{ParamRange, PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE};
 use crate::tkf_model::tkf91::validate_lambda_mu;
 use crate::tkf_model::tkf92::validate_r;
-use crate::transducer::ModelParams;
+use crate::transducer::TransducerParams;
 
 /// The TKF92 parameters `[lambda, mu, r]`.
 ///
@@ -31,7 +31,7 @@ impl Tkf92Params {
     }
 }
 
-impl ModelParams for Tkf92Params {
+impl TransducerParams for Tkf92Params {
     /// Invalid parameters are replaced by defaults.
     fn from_slice(params: &[f64]) -> Self {
         let mut values = [0.0; 3];
