@@ -19,7 +19,7 @@ use super::{FragmentAwarePrior, Tkf92Params, ZeroPrior};
 #[cfg(test)]
 use crate::alignment::Mapping;
 use crate::tkf_model::tkf_indel::{eta, ln_beta, ln_h1, ln_i1, ln_n0};
-use crate::transducer::{ComposedTransducer, EdgeMachine, NodePrior, PairMachine, PairState};
+use crate::transducer::{ComposedTransducer, EdgeMachine, PairMachine, PairState};
 
 /// Pair-machine strategy of the plain TKF92 transducer: the geometric fragment
 /// factor `r` is carried only by insertions. Inherited fragments already got
@@ -92,32 +92,16 @@ impl Display for InsertOnlyMachine {
     }
 }
 
-/// TKF92 transducer built on the insertion-only edge machine.
-///
-/// The machine is fixed; the root prior and the edge parent prior are chosen by
-/// the caller.
-pub type Tkf92Transducer<R, P> = ComposedTransducer<InsertOnlyMachine, R, P, Tkf92Params>;
-
-impl<R, P> Tkf92Transducer<R, P>
-where
-    R: NodePrior<Params = Tkf92Params>,
-    P: NodePrior<Params = Tkf92Params>,
-{
-    /// Composes the two priors and validates the parameters.
-    pub fn with_priors(root_prior: R, parent_prior: P, params: &[f64]) -> Self {
-        ComposedTransducer::compose(InsertOnlyMachine, root_prior, parent_prior, params)
-    }
-}
-
 /// Plain TKF92 transducer: insertion-only pair-machine strategy, fragment-aware
 /// root prior, and no edge parent prior.
-pub type MyTKFTransducer = Tkf92Transducer<FragmentAwarePrior, ZeroPrior>;
+pub type MyTKFTransducer =
+    ComposedTransducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior, Tkf92Params>;
 
 impl MyTKFTransducer {
     /// Creates the plain TKF92 transducer from `[lambda, mu, r]`, replacing
     /// invalid parameters by defaults.
     pub fn new(params: &[f64]) -> Self {
-        Self::with_priors(FragmentAwarePrior, ZeroPrior, params)
+        ComposedTransducer::compose(InsertOnlyMachine, FragmentAwarePrior, ZeroPrior, params)
     }
 }
 

@@ -43,7 +43,7 @@ A branch is a conditionally-normalised pair HMM over a small state set:
 
 Two TKF92 [`PairMachine`] strategies live here:
 
-- `MyTKFTransducer` = `Tkf92Transducer<FragmentAwarePrior, ZeroPrior>`
+- `MyTKFTransducer` = `ComposedTransducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior, Tkf92Params>`
   (`tkf92.rs`): direct per-site machine. Fragment factor `r`
   only on Insert; immortal-link factor `ln i1` per edge added to all starts;
   `eta` correction on `D→I`. Tuned so the per-edge product reproduces the
@@ -96,8 +96,8 @@ proper `P(child|parent)`.
   root fragmentation; empty root `1−q`.
 - **SeqLen**: the marginal `logprob_of_seqlen(L)` (all fragmentations summed).
 
-Both are selected by the prior values passed to `Tkf92Transducer::with_priors` /
-`Tkf92Alifritz::with_priors` (`MyTKFTransducer::new` for the plain preset). The
+Both are selected by the prior values passed to `Tkf92Alifritz::with_priors`
+(`MyTKFTransducer::new` for the plain preset). The
 presets are aliases of the generic
 [`ComposedTransducer`](crate::transducer::ComposedTransducer), which owns the
 parameters and hands them to the strategies on every call:
@@ -289,7 +289,7 @@ likelihood and the re-estimation DP.
 
 Concrete models become thin compositions, e.g.:
 
-- `Tkf92Transducer<FragmentAwarePrior, ZeroPrior>` (insertion-only machine)
+- `MyTKFTransducer` (insertion-only machine, plain preset)
 - `Tkf92Alifritz<FragmentAwarePrior|SeqLenPrior, FragmentLengthPrior|SeqLenPrior>`
 - `MyTKFTransducer` is an alias for the first of those
 
