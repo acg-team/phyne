@@ -140,6 +140,11 @@ pub trait Transducer: Clone + Display {
     }
 }
 
+// The trait's getters/wrappers look like a duplicate of this struct's fields.
+// All trait fns could be moved to this struct, however keeping the trait is what lets the
+// consumers (cost, re-estimation, optimisers) be generic over a single `T`
+// (a `Transducer`) instead of repeating the `M, R, P, S` parameters everywhere.
+
 /// A transducer model composed from a pair machine, a root prior and an edge
 /// parent prior, all interpreting the same typed parameters.
 ///
