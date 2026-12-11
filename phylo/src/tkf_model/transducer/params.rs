@@ -60,6 +60,13 @@ impl TransducerParams for Tkf92Params {
     }
 }
 
+impl Default for Tkf92Params {
+    /// The validated defaults (`DEFAULT_LAMBDA`, `DEFAULT_MU`, `DEFAULT_R`).
+    fn default() -> Self {
+        Self::from_slice(&[])
+    }
+}
+
 impl Display for Tkf92Params {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(

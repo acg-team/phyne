@@ -143,8 +143,16 @@ mod private_tests {
     use crate::{record_wo_desc as record, tree};
 
     #[test]
+    fn default_transducer_uses_the_default_parameters() {
+        let model = MyTKFTransducer::default();
+        assert_eq!(model.params().lambda(), 1.0);
+        assert_eq!(model.params().mu(), 1.1);
+        assert_eq!(model.params().r(), 0.5);
+    }
+
+    #[test]
     fn machine_has_three_emitting_states() {
-        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::default();
         let machine = model.edge_machine(1.0);
         assert_eq!(machine.n_states(), 3);
         assert_eq!(machine.class(0), PairState::Match);
@@ -154,7 +162,7 @@ mod private_tests {
 
     #[test]
     fn machine_weights_are_finite() {
-        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::default();
         let machine = model.edge_machine(0.3);
         for src in 0..machine.n_states() {
             assert!(machine.ln_start(src).is_finite());
@@ -167,7 +175,7 @@ mod private_tests {
 
     #[test]
     fn insert_after_delete_includes_eta() {
-        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::default();
         let time = 0.7;
         let machine = model.edge_machine(time);
         let ln_beta = ln_beta(model.params().lambda(), model.params().mu(), time);
@@ -182,7 +190,7 @@ mod private_tests {
 
     #[test]
     fn immortal_link_term_is_applied() {
-        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::default();
         let time = 0.7;
         let machine = model.edge_machine(time);
         let ln_beta = ln_beta(model.params().lambda(), model.params().mu(), time);
@@ -214,7 +222,7 @@ mod private_tests {
 
     #[test]
     fn root_prior_is_fragment_aware() {
-        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::default();
         let q = model.params().lambda() / model.params().mu();
         let r = model.params().r();
         // Empty root: immortal link spawns no fragment.
@@ -252,7 +260,7 @@ mod private_tests {
         // Pure cancellation check of the marginal identity used to derive the
         // equilibrium root length distribution:
         //   sum_n (1-q) q^n C(m-1,n-1)(1-r)^n r^{m-n} = q p (1-p)^(m-1).
-        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::default();
         let q = model.params().lambda() / model.params().mu();
         let r = model.params().r();
         let p = (1.0 - q) * (1.0 - r);

@@ -162,7 +162,7 @@ mod private_tests {
         let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
         let phylo = PhyloInfo { msa, tree };
 
-        let model = MyTKFTransducer::new(&[1.0, 1.1, 0.5]);
+        let model = MyTKFTransducer::default();
         let subst = SubstModel::<JC69>::new(&[], &[]);
         let combined = TransducerCostBuilder::new(model.clone(), subst.clone(), phylo.clone())
             .build()

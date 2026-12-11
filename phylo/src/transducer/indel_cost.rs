@@ -350,8 +350,7 @@ mod private_tests {
     }
 
     fn test_cost() -> TransducerIndelCost<MyTKFTransducer, MASA> {
-        TransducerIndelCostBuilder::new(MyTKFTransducer::new(&[1.0, 1.1, 0.5]), test_phylo())
-            .build()
+        TransducerIndelCostBuilder::new(MyTKFTransducer::default(), test_phylo()).build()
     }
 
     #[test]
@@ -411,8 +410,7 @@ mod private_tests {
         ]);
         let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
         let phylo = PhyloInfo { msa, tree };
-        let mut cost =
-            TransducerIndelCostBuilder::new(MyTKFTransducer::new(&[1.0, 1.1, 0.5]), phylo).build();
+        let mut cost = TransducerIndelCostBuilder::new(MyTKFTransducer::default(), phylo).build();
         cost.logl();
 
         let i1 = cost.phylo().tree.by_id("I1").idx;

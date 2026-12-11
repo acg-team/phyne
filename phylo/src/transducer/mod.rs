@@ -219,6 +219,24 @@ where
     }
 }
 
+impl<M, R, P, S> Default for ComposedTransducer<M, R, P, S>
+where
+    S: TransducerParams,
+    M: PairMachine<Params = S> + Default,
+    R: NodePrior<Params = S> + Default,
+    P: NodePrior<Params = S> + Default,
+{
+    /// Composes the default strategies with the validated default parameters.
+    fn default() -> Self {
+        Self {
+            pair_machine: M::default(),
+            root_prior: R::default(),
+            parent_prior: P::default(),
+            params: S::from_slice(&[]),
+        }
+    }
+}
+
 impl<M, R, P, S> Display for ComposedTransducer<M, R, P, S>
 where
     S: TransducerParams,

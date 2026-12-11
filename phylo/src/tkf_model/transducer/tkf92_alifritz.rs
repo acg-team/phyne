@@ -167,8 +167,7 @@ mod private_tests {
 
     #[test]
     fn machine_has_three_emitting_states() {
-        let model =
-            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &[1.0, 1.1, 0.5]);
+        let model = Tkf92Alifritz::<FragmentAwarePrior, FragmentLengthPrior>::default();
         let machine = model.edge_machine(1.0);
         assert_eq!(machine.n_states(), 3);
         assert_eq!(machine.class(0), PairState::Match);
@@ -178,8 +177,7 @@ mod private_tests {
 
     #[test]
     fn machine_weights_are_finite() {
-        let model =
-            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &[1.0, 1.1, 0.5]);
+        let model = Tkf92Alifritz::<FragmentAwarePrior, FragmentLengthPrior>::default();
         let machine = model.edge_machine(0.7);
         for src in 0..machine.n_states() {
             assert!(machine.ln_start(src).is_finite());
@@ -192,8 +190,7 @@ mod private_tests {
 
     #[test]
     fn start_and_end_match_expected_formulas() {
-        let model =
-            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &[1.0, 1.1, 0.5]);
+        let model = Tkf92Alifritz::<FragmentAwarePrior, FragmentLengthPrior>::default();
         let time = 0.7;
         let (lambda, mu, r) = (
             model.params().lambda(),
@@ -245,7 +242,7 @@ mod private_tests {
         let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
         let phylo = PhyloInfo { msa, tree };
         let cost = TransducerIndelCostBuilder::new(
-            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &[1.0, 1.1, 0.5]),
+            Tkf92Alifritz::<FragmentAwarePrior, FragmentLengthPrior>::default(),
             phylo,
         )
         .build();
@@ -257,7 +254,7 @@ mod private_tests {
 
     #[test]
     fn seq_len_mode_uses_marginal_root_prior() {
-        let model = Tkf92Alifritz::with_priors(SeqLenPrior, SeqLenPrior, &[1.0, 1.1, 0.5]);
+        let model = Tkf92Alifritz::<SeqLenPrior, SeqLenPrior>::default();
         let q = model.params().lambda() / model.params().mu();
         let r = model.params().r();
         assert_relative_eq!(
@@ -277,7 +274,7 @@ mod private_tests {
 
     #[test]
     fn seq_len_mode_uses_marginal_edge_normalizer() {
-        let model = Tkf92Alifritz::with_priors(SeqLenPrior, SeqLenPrior, &[1.0, 1.1, 0.5]);
+        let model = Tkf92Alifritz::<SeqLenPrior, SeqLenPrior>::default();
         let q = model.params().lambda() / model.params().mu();
         let r = model.params().r();
         let fragments = vec![2usize, 1, 3];
@@ -291,9 +288,8 @@ mod private_tests {
 
     #[test]
     fn fragment_aware_and_seq_len_prior_differ() {
-        let frag =
-            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &[1.0, 1.1, 0.5]);
-        let len = Tkf92Alifritz::with_priors(SeqLenPrior, SeqLenPrior, &[1.0, 1.1, 0.5]);
+        let frag = Tkf92Alifritz::<FragmentAwarePrior, FragmentLengthPrior>::default();
+        let len = Tkf92Alifritz::<SeqLenPrior, SeqLenPrior>::default();
         // Fragment-aware and marginal-length priors agree only for single-fragment
         // roots of length one; for longer/fragmented roots they differ.
         for fragments in [vec![2usize, 2], vec![3, 1], vec![4]] {
@@ -330,7 +326,7 @@ mod private_tests {
         ]);
         let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
         let phylo = PhyloInfo { msa, tree };
-        let model = Tkf92Alifritz::with_priors(SeqLenPrior, SeqLenPrior, &[1.0, 1.1, 0.5]);
+        let model = Tkf92Alifritz::<SeqLenPrior, SeqLenPrior>::default();
         let cost = TransducerIndelCostBuilder::new(model, phylo).build();
 
         let logl = cost.logl();
@@ -360,7 +356,7 @@ mod private_tests {
             .build()
             .unwrap();
         let variable = TransducerIndelCostBuilder::new(
-            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &params),
+            Tkf92Alifritz::<FragmentAwarePrior, FragmentLengthPrior>::default(),
             phylo,
         )
         .build();
@@ -421,8 +417,7 @@ mod private_tests {
         use crate::tkf_model::TKF92IndelCostBuilder;
         use crate::{record_wo_desc as record, tree};
 
-        let model =
-            Tkf92Alifritz::with_priors(FragmentAwarePrior, FragmentLengthPrior, &[1.0, 1.1, 0.5]);
+        let model = Tkf92Alifritz::<FragmentAwarePrior, FragmentLengthPrior>::default();
         let machine = model.edge_machine(1.0);
         let ln_z = normalizer_z_for_length_one_parent(&machine).ln();
         // Observed single-column homolog edge (parent char aligned to child char).
