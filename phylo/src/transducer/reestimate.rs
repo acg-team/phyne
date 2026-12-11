@@ -126,7 +126,7 @@ impl<'a> NodeContext<'a> {
 
         let neighbour_mappings: Vec<&Mapping> = edges
             .iter()
-            .map(|edge| crate::transducer::cost::mapping(phylo, &edge.neighbor))
+            .map(|edge| crate::transducer::indel_cost::mapping(phylo, &edge.neighbor))
             .collect();
         let adjacent_count: Vec<usize> = (0..n_columns)
             .map(|site| {
@@ -557,7 +557,7 @@ mod private_tests {
     }
 
     fn presence_bits<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>, node: &NodeIdx) -> FixedBitSet {
-        crate::transducer::cost::mapping(phylo, node)
+        crate::transducer::indel_cost::mapping(phylo, node)
             .iter()
             .enumerate()
             .filter_map(|(site, position)| position.is_some().then_some(site))

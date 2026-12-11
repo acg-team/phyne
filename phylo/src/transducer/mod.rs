@@ -24,6 +24,8 @@ use crate::alignment::Mapping;
 
 mod cost;
 pub use cost::*;
+mod indel_cost;
+pub use indel_cost::*;
 mod dp;
 pub use dp::{ln_path_score, logsumexp, Accum};
 mod machine;
