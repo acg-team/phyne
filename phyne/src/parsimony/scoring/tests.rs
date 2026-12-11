@@ -8,6 +8,10 @@ use crate::parsimony::{
 };
 use crate::substitution_models::*;
 
+const TEST_BLENS: [f64; 12] = [
+    0.001, 0.1, 0.1, 0.3, 0.5, 0.7, 1.0, 2.4, 3.5, 34.2, 50.0, 1000.0,
+];
+
 #[test]
 fn simple_scoring_basic() {
     let mismatch = 2.0;
@@ -305,7 +309,7 @@ fn min_match_model_template<Q: QMatrix + Default>(set1: &ParsimonySet, set2: &Pa
         ext: 1.2,
     };
 
-    for &blen in &[0.1, 1.0, 3.5, 2.4, 50.0, 34.2] {
+    for &blen in &TEST_BLENS {
         let cost = MCB::new(model.clone())
             .gap_cost(gap)
             .times(vec![blen])
@@ -373,7 +377,7 @@ fn min_match_simple_scoring_protein_match(#[case] set1: &[u8], #[case] set2: &[u
     let set1 = &protein.parsimony_set_from_slice(set1);
     let set2 = &protein.parsimony_set_from_slice(set2);
     let cost = SimpleScoring::default();
-    for &blen in &[0.1, 1.0, 3.5, 2.4, 50.0, 34.2] {
+    for &blen in &TEST_BLENS {
         assert_relative_eq!(0.0, cost.min_match(blen, set1, set2))
     }
 }
@@ -396,7 +400,7 @@ fn min_match_simple_scoring_protein_mismatch(#[case] set1: &[u8], #[case] set2: 
     let set1 = &protein.parsimony_set_from_slice(set1);
     let set2 = &protein.parsimony_set_from_slice(set2);
     let cost = SimpleScoring::default();
-    for &blen in &[0.1, 1.0, 3.5, 2.4, 50.0, 34.2] {
+    for &blen in &TEST_BLENS {
         assert_relative_eq!(cost.r#match(blen, &0, &1), cost.min_match(blen, set1, set2))
     }
 }
@@ -412,7 +416,7 @@ fn min_match_simple_scoring_dna_match(#[case] set1: &[u8], #[case] set2: &[u8]) 
     let set1 = &dna.parsimony_set_from_slice(set1);
     let set2 = &dna.parsimony_set_from_slice(set2);
     let cost = SimpleScoring::default();
-    for &blen in &[0.1, 1.0, 3.5, 2.4, 50.0, 34.2] {
+    for &blen in &TEST_BLENS {
         assert_relative_eq!(0.0, cost.min_match(blen, set1, set2))
     }
 }
@@ -430,7 +434,7 @@ fn min_match_simple_scoring_dna_mismatch(#[case] set1: &[u8], #[case] set2: &[u8
     let set1 = &dna.parsimony_set_from_slice(set1);
     let set2 = &dna.parsimony_set_from_slice(set2);
     let cost = SimpleScoring::default();
-    for &blen in &[0.1, 1.0, 3.5, 2.4, 50.0, 34.2] {
+    for &blen in &TEST_BLENS {
         assert_relative_eq!(cost.r#match(blen, &0, &1), cost.min_match(blen, set1, set2))
     }
 }
