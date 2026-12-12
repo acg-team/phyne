@@ -2187,12 +2187,12 @@ mod private_tests {
             .collect()
     }
 
-    /// Generalised Dollo check: the present nodes of `nodes ∪ N(nodes)` must form
-    /// a single connected component in each column.
-    fn is_dollo_feasible_set<AA: AncestralAlignment>(
+    /// Dollo feasibility of one column for the variable-node mask `mask`.
+    fn site_is_feasible<AA: AncestralAlignment>(
         phylo: &PhyloInfo<AA>,
         nodes: &[NodeIdx],
-        assignments: &[FixedBitSet],
+        site: usize,
+        mask: u32,
     ) -> bool {
         let edges = set_edges(phylo, nodes);
         let mut local: Vec<NodeIdx> = nodes.to_vec();
@@ -2202,6 +2202,46 @@ mod private_tests {
                     local.push(node);
                 }
             }
+        }
+        let presence = |node: &NodeIdx| -> bool {
+            match nodes.iter().position(|candidate| candidate == node) {
+                Some(variable) => mask & (1 << variable) != 0,
+                None => crate::transducer::indel_cost::mapping(phylo, node)[site].is_some(),
+            }
+        };
+        let connected = nodes.len() == 1 || nodes_form_connected_set(&phylo.tree, nodes);
+        if !connected {
+            // Disconnected sets (e.g. the two ends of an SPR move) can have two
+            // insertions far apart, so the local rule cannot see the conflict.
+            // Enforce the global Dollo count instead: exactly one insertion in
+            // the whole tree per column.
+            let mut rest = 0usize;
+            for node in phylo.tree.postorder() {
+                let node_is_variable = nodes.contains(node);
+                if node == &phylo.tree.root {
+                    if !node_is_variable && presence(node) {
+                        rest += 1;
+                    }
+                    continue;
+                }
+                let parent = phylo.tree.parent(node).expect("non-root has a parent");
+                if node_is_variable || nodes.contains(&parent) {
+                    continue;
+                }
+                if !presence(&parent) && presence(node) {
+                    rest += 1;
+                }
+            }
+            let mut local_insertions = 0usize;
+            if nodes.contains(&phylo.tree.root) && presence(&phylo.tree.root) {
+                local_insertions += 1;
+            }
+            for (parent, child) in &edges {
+                if !presence(parent) && presence(child) {
+                    local_insertions += 1;
+                }
+            }
+            return rest + local_insertions == 1;
         }
         let local_edges: Vec<(usize, usize)> = edges
             .iter()
@@ -2217,65 +2257,34 @@ mod private_tests {
             adjacency[parent] |= 1u64 << child;
             adjacency[child] |= 1u64 << parent;
         }
-        let connected = nodes.len() == 1 || nodes_form_connected_set(&phylo.tree, nodes);
-        if !connected {
-            // Disconnected sets (e.g. the two ends of an SPR move) can have two
-            // insertions far apart, so the local rule cannot see the conflict.
-            // Enforce the global Dollo count instead: exactly one insertion in
-            // the whole tree per column.
-            let presence = |node: &NodeIdx, site: usize| -> bool {
-                match nodes.iter().position(|candidate| candidate == node) {
-                    Some(variable) => assignments[variable].contains(site),
-                    None => crate::transducer::indel_cost::mapping(phylo, node)[site].is_some(),
-                }
-            };
-            for site in 0..phylo.msa.len() {
-                let mut rest = 0usize;
-                for node in phylo.tree.postorder() {
-                    let node_is_variable = nodes.contains(node);
-                    if node == &phylo.tree.root {
-                        if !node_is_variable && presence(node, site) {
-                            rest += 1;
-                        }
-                        continue;
-                    }
-                    let parent = phylo.tree.parent(node).expect("non-root has a parent");
-                    if node_is_variable || nodes.contains(&parent) {
-                        continue;
-                    }
-                    if !presence(&parent, site) && presence(node, site) {
-                        rest += 1;
-                    }
-                }
-                let mut local = 0usize;
-                if nodes.contains(&phylo.tree.root) && presence(&phylo.tree.root, site) {
-                    local += 1;
-                }
-                for (parent, child) in &edges {
-                    if !presence(parent, site) && presence(child, site) {
-                        local += 1;
-                    }
-                }
-                if rest + local != 1 {
-                    return false;
-                }
+        let mut present = 0u64;
+        for (index, node) in local.iter().enumerate() {
+            if presence(node) {
+                present |= 1u64 << index;
             }
-            return true;
         }
-        let variable_mask = (1u64 << nodes.len()) - 1;
-        let require_fixed_anchor = nodes.len() > 1;
+        mask_is_feasible(
+            present,
+            &adjacency,
+            (1u64 << nodes.len()) - 1,
+            nodes.len() > 1,
+        )
+    }
+
+    /// Generalised Dollo check for a complete assignment of `nodes`.
+    fn is_dollo_feasible_set<AA: AncestralAlignment>(
+        phylo: &PhyloInfo<AA>,
+        nodes: &[NodeIdx],
+        assignments: &[FixedBitSet],
+    ) -> bool {
         for site in 0..phylo.msa.len() {
-            let mut present = 0u64;
-            for (index, node) in local.iter().enumerate() {
-                let has_char = match nodes.iter().position(|n| n == node) {
-                    Some(variable) => assignments[variable].contains(site),
-                    None => crate::transducer::indel_cost::mapping(phylo, node)[site].is_some(),
-                };
-                if has_char {
-                    present |= 1u64 << index;
+            let mut mask = 0u32;
+            for (index, bits) in assignments.iter().enumerate() {
+                if bits.contains(site) {
+                    mask |= 1 << index;
                 }
             }
-            if !mask_is_feasible(present, &adjacency, variable_mask, require_fixed_anchor) {
+            if !site_is_feasible(phylo, nodes, site, mask) {
                 return false;
             }
         }
@@ -2323,7 +2332,11 @@ mod private_tests {
         total
     }
 
-    /// Exhaustively searches all joint presence assignments of `nodes`.
+    /// Exhaustively searches all joint Dollo-feasible presence assignments of
+    /// `nodes`.
+    ///
+    /// Like the TKF92 brute force, the search is the product of the per-column
+    /// possibilities, not `2^(nodes * columns)`.
     fn brute_force_set<AA: AncestralAlignment>(
         phylo: &PhyloInfo<AA>,
         model: &impl Transducer,
@@ -2331,26 +2344,31 @@ mod private_tests {
     ) -> (f64, Vec<Mapping>, usize) {
         let n_columns = phylo.msa.len();
         let n_nodes = nodes.len();
-        assert!(
-            n_nodes * n_columns < 32,
-            "joint brute force is only used on short alignments"
-        );
+        let all_masks = 1u32 << n_nodes;
+        let possibilities: Vec<Vec<u32>> = (0..n_columns)
+            .map(|site| {
+                (0..all_masks)
+                    .filter(|&mask| site_is_feasible(phylo, nodes, site, mask))
+                    .collect()
+            })
+            .collect();
+        let total: usize = possibilities.iter().map(Vec::len).product();
+        assert!(total > 0, "no Dollo-feasible assignment exists");
+
         let mut best_logl = f64::NEG_INFINITY;
         let mut best = vec![FixedBitSet::with_capacity(n_columns); n_nodes];
         let mut n_optimal = 0usize;
-        for combo in 0..(1u64 << (n_nodes * n_columns)) {
-            let mut assignments = Vec::with_capacity(n_nodes);
-            for node_index in 0..n_nodes {
-                let mut bits = FixedBitSet::with_capacity(n_columns);
-                for site in 0..n_columns {
-                    if (combo >> (node_index * n_columns + site)) & 1 == 1 {
+        for combo in 0..total {
+            let mut index = combo;
+            let mut assignments = vec![FixedBitSet::with_capacity(n_columns); n_nodes];
+            for (site, masks) in possibilities.iter().enumerate() {
+                let mask = masks[index % masks.len()];
+                index /= masks.len();
+                for (node_index, bits) in assignments.iter_mut().enumerate() {
+                    if mask & (1 << node_index) != 0 {
                         bits.insert(site);
                     }
                 }
-                assignments.push(bits);
-            }
-            if !is_dollo_feasible_set(phylo, nodes, &assignments) {
-                continue;
             }
             let logl = set_objective(phylo, model, nodes, &assignments, Accum::Viterbi);
             if logl > best_logl + 1e-9 {
@@ -2368,8 +2386,6 @@ mod private_tests {
         )
     }
 
-    /// Checks one joint DP-vs-brute-force case for the adjacent pair
-    /// `(v1_id, v2_id)`.
     /// Checks one joint DP-vs-brute-force case for the connected set `ids`.
     fn check_nodes(model: impl Transducer, phylo: PhyloInfo<MASA>, ids: &[&str]) {
         let nodes: Vec<NodeIdx> = ids.iter().map(|id| phylo.tree.by_id(id).idx).collect();
@@ -2843,5 +2859,54 @@ mod private_tests {
         let ids: Vec<String> = (1..=8).map(|index| format!("I{index}")).collect();
         let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
         check_nodes(MyTKFTransducer::default(), phylo, &id_refs);
+    }
+
+    /// Iterative pair brute force in the spirit of the TKF92
+    /// `brute_force_ancestors_tests`: after every pair re-estimation, the DP
+    /// value must equal both the exhaustive maximum and the manual machine +
+    /// prior calculation for the newly returned sequences.
+    #[test]
+    fn reestimate_pair_iterative_matches_brute_force() {
+        let dir = Path::new("data/transducer/reestimate/");
+        let phylo =
+            PhyloInfoBuilder::with_attrs(dir.join("masa.fa"), dir.join("masa.full.treefile"))
+                .build_with_ancestors()
+                .unwrap();
+        let model = MyTKFTransducer::default();
+        let mut cost = TransducerIndelCostBuilder::new(model.clone(), phylo).build();
+
+        let pairs: Vec<(NodeIdx, NodeIdx)> = cost
+            .phylo()
+            .tree
+            .postorder()
+            .iter()
+            .copied()
+            .filter(|node| matches!(node, NodeIdx::Internal(_)) && *node != cost.phylo().tree.root)
+            .map(|node| (cost.phylo().tree.parent(&node).unwrap(), node))
+            .collect();
+        assert!(!pairs.is_empty());
+
+        for _ in 0..2 {
+            for (v1, v2) in &pairs {
+                let result = cost.reestimate_pair(v1, v2).unwrap();
+                let nodes = [*v1, *v2];
+                let (brute_logl, _, _) = brute_force_set(cost.phylo(), &model, &nodes);
+                assert_relative_eq!(result.logl, brute_logl, epsilon = 1e-8);
+
+                let returned: Vec<FixedBitSet> = nodes
+                    .iter()
+                    .map(|node| bitset_from_mapping(cost.phylo().msa.ancestral_map(node)))
+                    .collect();
+                assert_relative_eq!(
+                    result.logl,
+                    set_objective(cost.phylo(), &model, &nodes, &returned, Accum::Forward),
+                    epsilon = 1e-8
+                );
+
+                let clean =
+                    TransducerIndelCostBuilder::new(model.clone(), cost.phylo().clone()).build();
+                assert_relative_eq!(cost.logl(), clean.logl(), epsilon = 1e-10);
+            }
+        }
     }
 }

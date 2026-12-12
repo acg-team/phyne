@@ -183,7 +183,11 @@ with the joint DP. Other topology changes (SPR) remain unsupported.
   (`Accum::Forward` edge scores + per-node priors) on the updated MSA.
 - Joint DP optimum equals an exhaustive search over all mask pairs on short
   alignments, including a case whose blocks are several columns long, and over
-  connected paths of three and four nodes (with and without the root).
+  connected paths of three and four nodes (with and without the root). The
+  brute force is the product of the per-column Dollo-feasible possibilities, and
+  an iterative file-based test re-estimates every parent-child pair twice on
+  `data/transducer/reestimate` and re-derives each DP value from the returned
+  sequences with the edge machines and priors.
 - The path Dollo rule rejects two insertions, a deletion followed by a
   reinsertion, and an insertion wholly inside the path without a fixed anchor.
 - The global Dollo rule repairs two insertions at opposite ends of the tree
