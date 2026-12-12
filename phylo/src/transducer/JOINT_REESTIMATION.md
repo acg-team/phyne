@@ -188,6 +188,12 @@ with the joint DP. Other topology changes (SPR) remain unsupported.
   an iterative file-based test re-estimates every parent-child pair twice on
   `data/transducer/reestimate` and re-derives each DP value from the returned
   sequences with the edge machines and priors.
+- A larger generated suite (240 deterministic datasets: balanced and caterpillar
+  trees with 6-12 leaves and 30-32 columns) checks the same properties. Its
+  brute-force maxima are cached in
+  `data/transducer/reestimate/pair_precalculated_brute_force_maxes.csv`; the
+  first pass takes about an hour (individual pairs can have millions of
+  Dollo-feasible assignments), while later runs only read the cache.
 - The path Dollo rule rejects two insertions, a deletion followed by a
   reinsertion, and an insertion wholly inside the path without a fixed anchor.
 - The global Dollo rule repairs two insertions at opposite ends of the tree

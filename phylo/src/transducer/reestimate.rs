@@ -2354,6 +2354,9 @@ mod private_tests {
             .collect();
         let total: usize = possibilities.iter().map(Vec::len).product();
         assert!(total > 0, "no Dollo-feasible assignment exists");
+        if std::env::var("TRANSDUCER_PAIR_DEBUG").is_ok() {
+            eprintln!("brute force: nodes={n_nodes} columns={n_columns} possibilities={total}");
+        }
 
         let mut best_logl = f64::NEG_INFINITY;
         let mut best = vec![FixedBitSet::with_capacity(n_columns); n_nodes];
@@ -2908,5 +2911,271 @@ mod private_tests {
                 assert_relative_eq!(cost.logl(), clean.logl(), epsilon = 1e-10);
             }
         }
+    }
+
+    // ---- generated pair re-estimation with a brute-force cache ------------
+
+    /// Deterministic LCG so the generated datasets and the cache are stable.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn new(seed: u64) -> Self {
+            Self(seed)
+        }
+
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            self.0
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            ((self.next_u64() >> 33) as usize) % n
+        }
+    }
+
+    /// A caterpillar with `n_leaves` leaves and `n_leaves - 1` internal nodes.
+    fn generated_caterpillar(n_leaves: usize) -> (Tree, Vec<String>) {
+        let n_internal = n_leaves - 2;
+        let mut newick = "(L0:1.0,L1:1.0)I1".to_string();
+        for index in 2..=n_internal {
+            newick = format!("({newick}:1.0,L{index}:1.0)I{index}");
+        }
+        newick = format!("({newick}:1.0,L{}:1.0)R;", n_leaves - 1);
+        let tree = crate::tree::tree_parser::from_newick(&newick)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let mut ids: Vec<String> = (0..n_leaves).map(|index| format!("L{index}")).collect();
+        ids.extend((1..=n_internal).map(|index| format!("I{index}")));
+        ids.push("R".to_string());
+        (tree, ids)
+    }
+
+    fn balanced_subtree(leaves: &[usize], next_label: &mut usize) -> String {
+        if leaves.len() == 1 {
+            return format!("L{}:1.0", leaves[0]);
+        }
+        let split = leaves.len() / 2;
+        let left = balanced_subtree(&leaves[..split], next_label);
+        let right = balanced_subtree(&leaves[split..], next_label);
+        let label = *next_label;
+        *next_label += 1;
+        format!("({left},{right})I{label}:1.0")
+    }
+
+    /// A balanced binary tree with `n_leaves` leaves and `n_leaves - 1`
+    /// internal nodes (the last one is the root `R`).
+    fn generated_balanced(n_leaves: usize) -> (Tree, Vec<String>) {
+        let leaves: Vec<usize> = (0..n_leaves).collect();
+        let mut next_label = 1usize;
+        let mut newick = balanced_subtree(&leaves, &mut next_label);
+        let root_label = format!("I{}", next_label - 1);
+        newick = newick.replace(&format!("){root_label}:1.0"), ")R");
+        newick.push(';');
+        let tree = crate::tree::tree_parser::from_newick(&newick)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let mut ids: Vec<String> = (0..n_leaves).map(|index| format!("L{index}")).collect();
+        ids.extend((1..next_label - 1).map(|index| format!("I{index}")));
+        ids.push("R".to_string());
+        (tree, ids)
+    }
+
+    /// A deterministic dataset: leaf count, topology, column count and gap rate
+    /// all vary with `dataset`.
+    fn generated_phylo(dataset: usize) -> PhyloInfo<MASA> {
+        let mut rng = Lcg::new(0x9E37_79B9_7F4A_7C15 ^ dataset as u64);
+        let n_leaves = [6usize, 8, 10, 12][dataset % 4];
+        let (tree, ids) = if (dataset / 4).is_multiple_of(2) {
+            generated_balanced(n_leaves)
+        } else {
+            generated_caterpillar(n_leaves)
+        };
+        let n_columns = 30 + (dataset / 8) % 3;
+        let present_percent = 50 + (dataset / 24) % 21;
+        let mut sequences: Vec<Vec<u8>> = ids.iter().map(|_| vec![b'-'; n_columns]).collect();
+        for column in 0..n_columns {
+            let mut any_present = false;
+            for sequence in sequences.iter_mut() {
+                if rng.below(100) < present_percent {
+                    sequence[column] = b"ACGT"[rng.below(4)];
+                    any_present = true;
+                }
+            }
+            if !any_present {
+                let node = rng.below(sequences.len());
+                sequences[node][column] = b"ACGT"[rng.below(4)];
+            }
+        }
+        let seqs = Sequences::new_unchecked(
+            ids.iter()
+                .zip(sequences)
+                .map(|(id, sequence)| record!(id.as_str(), &sequence))
+                .collect(),
+        );
+        let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+        PhyloInfo { msa, tree }
+    }
+
+    fn generated_internal_pairs(tree: &Tree) -> Vec<(NodeIdx, NodeIdx)> {
+        tree.postorder()
+            .iter()
+            .copied()
+            .filter(|node| matches!(node, NodeIdx::Internal(_)) && *node != tree.root)
+            .map(|node| (tree.parent(&node).unwrap(), node))
+            .collect()
+    }
+
+    #[derive(Clone, Debug)]
+    struct PairCacheEntry {
+        iteration: usize,
+        dataset: usize,
+        v1: String,
+        v2: String,
+        logl: f64,
+    }
+
+    fn load_pair_cache(path: &Path, entries: &mut Vec<PairCacheEntry>) {
+        let contents = match std::fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(_) => return,
+        };
+        entries.reserve(contents.lines().count());
+        for line in contents.lines() {
+            let parts: Vec<&str> = line.trim().split(',').collect();
+            assert_eq!(
+                parts.len(),
+                5,
+                "Invalid line in pair brute force cache: {line}. Expected 5 columns."
+            );
+            entries.push(PairCacheEntry {
+                iteration: parts[0].parse().expect("invalid iteration"),
+                dataset: parts[1].parse().expect("invalid dataset"),
+                v1: parts[2].to_string(),
+                v2: parts[3].to_string(),
+                logl: parts[4].parse().expect("invalid logl"),
+            });
+        }
+    }
+
+    fn append_pair_cache(
+        path: &Path,
+        iteration: usize,
+        dataset: usize,
+        v1: &str,
+        v2: &str,
+        logl: f64,
+    ) {
+        use std::io::Write;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("Could not open pair brute force cache");
+        let mut writer = std::io::BufWriter::new(file);
+        writeln!(writer, "{iteration},{dataset},{v1},{v2},{logl}")
+            .expect("Could not append to pair brute force cache");
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn calc_or_lookup_pair_brute_force_max(
+        iteration: usize,
+        dataset: usize,
+        entries: &[PairCacheEntry],
+        path: &Path,
+        phylo: &PhyloInfo<MASA>,
+        model: &impl Transducer,
+        v1: &NodeIdx,
+        v2: &NodeIdx,
+    ) -> f64 {
+        if iteration < entries.len() {
+            let saved = &entries[iteration];
+            assert_eq!(saved.iteration, iteration);
+            assert_eq!(saved.dataset, dataset);
+            assert_eq!(saved.v1, phylo.tree.node(v1).id);
+            assert_eq!(saved.v2, phylo.tree.node(v2).id);
+            saved.logl
+        } else {
+            let max = brute_force_set(phylo, model, &[*v1, *v2]).0;
+            append_pair_cache(
+                path,
+                iteration,
+                dataset,
+                &phylo.tree.node(v1).id,
+                &phylo.tree.node(v2).id,
+                max,
+            );
+            max
+        }
+    }
+
+    const GENERATED_PAIR_DATASETS: usize = 320;
+
+    /// Generated elaborate datasets: after every pair re-estimation the DP value
+    /// must equal the brute-force maximum and the manual machine + prior value of
+    /// the returned sequences. The brute-force maxima are cached in
+    /// `data/transducer/reestimate/pair_precalculated_brute_force_maxes.csv`; the
+    /// first pass populates it, later runs only read it.
+    #[test]
+    fn transducer_pair_reestimate_generated_brute_force() {
+        use std::time::Instant;
+
+        let dir = Path::new("data/transducer/reestimate/");
+        let cache = dir.join("pair_precalculated_brute_force_maxes.csv");
+        if cfg!(feature = "recompute-brute-force-asr") {
+            delete_existing_brute_force_max_file(&cache);
+        }
+        let mut entries = Vec::new();
+        load_pair_cache(&cache, &mut entries);
+        let n_datasets: usize = std::env::var("TRANSDUCER_PAIR_DATASETS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(GENERATED_PAIR_DATASETS);
+
+        let started = Instant::now();
+        let mut iteration = 0usize;
+        for dataset in 0..n_datasets {
+            let phylo = generated_phylo(dataset);
+            let model = MyTKFTransducer::default();
+            let mut cost = TransducerIndelCostBuilder::new(model.clone(), phylo).build();
+            let n_pairs = generated_internal_pairs(&cost.phylo().tree).len();
+            for (v1, v2) in generated_internal_pairs(&cost.phylo().tree) {
+                let result = cost.reestimate_pair(&v1, &v2).unwrap();
+                let brute = calc_or_lookup_pair_brute_force_max(
+                    iteration,
+                    dataset,
+                    &entries,
+                    &cache,
+                    cost.phylo(),
+                    &model,
+                    &v1,
+                    &v2,
+                );
+                assert_relative_eq!(result.logl, brute, epsilon = 1e-8);
+                let nodes = [v1, v2];
+                let returned: Vec<FixedBitSet> = nodes
+                    .iter()
+                    .map(|node| bitset_from_mapping(cost.phylo().msa.ancestral_map(node)))
+                    .collect();
+                assert_relative_eq!(
+                    result.logl,
+                    set_objective(cost.phylo(), &model, &nodes, &returned, Accum::Forward),
+                    epsilon = 1e-8
+                );
+                iteration += 1;
+            }
+            eprintln!(
+                "pair cache: dataset {dataset} ({n_pairs} pairs), total {iteration} pairs, {:.1}s",
+                started.elapsed().as_secs_f64()
+            );
+        }
+        eprintln!(
+            "pair cache: {iteration} pairs over {n_datasets} datasets in {:.1}s",
+            started.elapsed().as_secs_f64()
+        );
     }
 }
