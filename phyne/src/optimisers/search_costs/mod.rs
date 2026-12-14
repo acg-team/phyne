@@ -17,7 +17,7 @@ pub static PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE: ParamRange = (f64::EPSILON, 1.0 
 /// Dummy parameter range for models without parameters.
 pub static PARAM_RANGE_DUMMY: ParamRange = (0.0, 0.0);
 
-/// A cost function that the tree optimisers can evaluate and update as the tree changes with a given fixed alignment
+/// A cost function that the tree optimisers can evaluate and update as the tree changes with a given alignment
 /// and evolutionary model.
 ///
 /// The `TreeSearchCost` trait is the interface between a concrete objective function (e.g. the phylogenetic
