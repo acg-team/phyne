@@ -813,14 +813,31 @@ mod tests {
         );
     }
 
-    #[test]
-    fn k80_create_negative_rates_values() {
-        let model = K80::create(&EQUAL_FREQS, &[-0.1]);
+    fn assert_dna_negative_rate_error(error: Error) {
         assert_matches!(
-            model,
-            Err(Error::SubstitutionModel(
-                SubstitutionModelError::NegativeRate { .. }
-            ))
+            error,
+            Error::SubstitutionModel(
+                SubstitutionModelError::NegativeRate { ref name }) if name == "DNA"
         );
+    }
+
+    #[test]
+    fn dna_create_negative_rates_values() {
+        assert_dna_negative_rate_error(K80::create(&EQUAL_FREQS, &[-0.1]).unwrap_err());
+        assert_dna_negative_rate_error(HKY::create(&EQUAL_FREQS, &[-0.1]).unwrap_err());
+        assert_dna_negative_rate_error(
+            TN93::create(&EQUAL_FREQS, &[-0.1; TN93_PARAM_N]).unwrap_err(),
+        );
+        assert_dna_negative_rate_error(
+            GTR::create(&EQUAL_FREQS, &[-0.1; GTR_PARAM_N]).unwrap_err(),
+        );
+    }
+
+    #[test]
+    fn dna_set_negative_param() {
+        assert_dna_negative_rate_error(K80::default().set_param(0, -1.0).unwrap_err());
+        assert_dna_negative_rate_error(HKY::default().set_param(0, -1.0).unwrap_err());
+        assert_dna_negative_rate_error(TN93::default().set_param(0, -1.0).unwrap_err());
+        assert_dna_negative_rate_error(GTR::default().set_param(0, -1.0).unwrap_err());
     }
 }
