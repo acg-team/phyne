@@ -1,6 +1,6 @@
-use std::fmt::Display;
+use std::fmt::{Debug, Display};
 
-use crate::alphabets::ParsimonySet;
+use crate::alphabets::{Alphabet, ParsimonySet};
 use crate::parsimony::{GapCost, ParsimonyScoring};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -14,6 +14,15 @@ impl SimpleScoring {
         SimpleScoring {
             mismatch,
             gap: gap * mismatch,
+        }
+    }
+}
+
+impl Default for SimpleScoring {
+    fn default() -> Self {
+        SimpleScoring {
+            mismatch: 1.0,
+            gap: GapCost::default(),
         }
     }
 }
@@ -56,5 +65,11 @@ impl ParsimonyScoring for SimpleScoring {
 
     fn avg(&self, _: f64) -> f64 {
         self.mismatch
+    }
+
+    /// This method is just a stub for now since at the moment `SimpleScoring::alphabet()` is never read.
+    /// Should be refactored to return the correct alphabet for the scoring scheme (see issue #229).
+    fn alphabet(&self) -> &'static Alphabet {
+        Alphabet::protein()
     }
 }

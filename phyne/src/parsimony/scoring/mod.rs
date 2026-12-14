@@ -3,7 +3,7 @@ use std::ops::Mul;
 
 use dyn_clone::DynClone;
 
-use crate::alphabets::ParsimonySet;
+use crate::alphabets::{Alphabet, ParsimonySet};
 
 pub mod model_scoring;
 pub use model_scoring::*;
@@ -23,6 +23,15 @@ impl Display for GapCost {
             "Gap cost multipliers [open: {}, ext: {}]",
             self.open, self.ext
         )
+    }
+}
+
+impl Default for GapCost {
+    fn default() -> Self {
+        GapCost {
+            open: 2.5,
+            ext: 1.0,
+        }
     }
 }
 
@@ -49,6 +58,7 @@ pub trait ParsimonyScoring: Debug + Display + DynClone {
     fn gap_open(&self, blen: f64) -> f64;
     fn gap_ext(&self, blen: f64) -> f64;
     fn avg(&self, blen: f64) -> f64;
+    fn alphabet(&self) -> &'static Alphabet;
 }
 
 dyn_clone::clone_trait_object!(ParsimonyScoring);
