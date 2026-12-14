@@ -119,7 +119,7 @@ pub trait TKFModel: Clone + Display {
     /// Used by [`TKFIndelCost`] which implements [`ModelSearchCost::param`].
     fn param(&self, idx: usize) -> f64;
     /// Used by [`TKFIndelCost`] which implements [`ModelSearchCost::set_param`].
-    fn set_param(&mut self, idx: usize, value: f64);
+    fn set_param(&mut self, idx: usize, value: f64) -> Result<()>;
     /// Used by [`TKFIndelCost`] which implements [`ModelSearchCost::param_range`].
     fn param_range(&self, idx: usize) -> ParamRange;
 }
@@ -544,10 +544,11 @@ impl<T: TKFModel, AA: AncestralAlignment> ModelSearchCost for TKFIndelCost<T, AA
         self.model.param(idx)
     }
 
-    fn set_param(&mut self, idx: usize, value: f64) {
-        self.model.set_param(idx, value);
+    fn set_param(&mut self, idx: usize, value: f64) -> Result<()> {
+        self.model.set_param(idx, value)?;
         self.model_info.borrow_mut().valid.clear();
         self.model_info.borrow_mut().valid_for_reestimation.clear();
+        Ok(())
     }
 
     /// Returns the valid range for a model parameter [min, max], inclusive.

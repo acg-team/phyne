@@ -177,7 +177,7 @@ impl TKFModel for TKF92IndelModel {
         self.params[idx]
     }
 
-    fn set_param(&mut self, idx: usize, value: f64) {
+    fn set_param(&mut self, idx: usize, value: f64) -> Result<()> {
         let param = TKF92SearchParameters::from_primitive(idx);
         match param {
             TKF92SearchParameters::R => {
@@ -195,6 +195,7 @@ impl TKFModel for TKF92IndelModel {
             }
             _ => panic!("Invalid parameter index: {}", idx),
         };
+        Ok(())
     }
 
     fn param_range(&self, idx: usize) -> ParamRange {

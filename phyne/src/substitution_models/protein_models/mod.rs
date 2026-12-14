@@ -132,7 +132,9 @@ macro_rules! define_protein_model {
                 PARAM_RANGE_DUMMY
             }
 
-            fn set_param(&mut self, _: usize, _: f64) {}
+            fn set_param(&mut self, _: usize, _: f64) -> Result<()> {
+                bail!(SubstitutionModel, ParameterCount, stringify!($name), 0, 1)
+            }
 
             fn params(&self) -> &[f64] {
                 &[]

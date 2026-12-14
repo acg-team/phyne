@@ -108,7 +108,7 @@ impl<Q: QMatrix> PIPModel<Q> {
         Ok(())
     }
 
-    fn set_param(&mut self, param: usize, value: f64) {
+    fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
         match param {
             0 => {
                 self.params[0] = value;
@@ -119,10 +119,11 @@ impl<Q: QMatrix> PIPModel<Q> {
             }
             _ => {
                 self.params[param] = value;
-                self.subst_q.set_param(param - 2, value);
+                self.subst_q.set_param(param - 2, value)?;
                 pip_q(&mut self.q, self.subst_q.q(), self.params[1]);
             }
         }
+        Ok(())
     }
 }
 
@@ -308,9 +309,10 @@ impl<Q: QMatrix, M: Alignment> ModelSearchCost for PIPCost<Q, M> {
         self.model.params[param]
     }
 
-    fn set_param(&mut self, param: usize, value: f64) {
-        self.model.set_param(param, value);
+    fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
+        self.model.set_param(param, value)?;
         self.tmp.borrow_mut().models_valid.fill(false);
+        Ok(())
     }
 
     fn param_range(&self, param: usize) -> ParamRange {
