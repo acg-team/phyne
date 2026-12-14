@@ -5,7 +5,7 @@ use nalgebra::DMatrix;
 
 use crate::alphabets::{Alphabet, AMINOACID_INDEX};
 use crate::evolutionary_models::{FreqVector, RateMatrix};
-use crate::likelihood::{ParamRange, PARAM_RANGE_DUMMY};
+use crate::optimisers::{ParamRange, PARAM_RANGE_DUMMY};
 use crate::substitution_models::{QMatrix, QMatrixMaker, FREQUENCY_EPSILON};
 use crate::{bail, frequencies, Result};
 
