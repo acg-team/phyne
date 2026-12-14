@@ -39,6 +39,13 @@ fn validate_dna_frequencies(freqs: &FreqVector) -> Result<()> {
     Ok(())
 }
 
+fn validate_dna_rates(rates: &[f64]) -> Result<()> {
+    if rates.iter().any(|x| *x < 0.0) {
+        bail!(SubstitutionModel, NegativeRate, "DNA");
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct JC69 {
     freqs: FreqVector,
@@ -164,6 +171,7 @@ impl QMatrixMaker for K80 {
                 params.len()
             );
         } else {
+            validate_dna_rates(params)?;
             params[0]
         };
 
