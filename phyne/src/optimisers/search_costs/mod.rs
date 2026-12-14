@@ -35,8 +35,8 @@ pub static PARAM_RANGE_DUMMY: ParamRange = (0.0, 0.0);
 ///
 /// An optimiser typically clones the implementor, calls [`update_tree`](Self::update_tree) with a candidate tree,
 /// reads [`cost`](Self::cost), and keeps the candidate only if it is strictly better.
-/// Implementors usually cache per-node intermediate results and recompute only the nodes that the new tree marks as
-/// dirty.
+/// Implementors usually cache per-node intermediate results and recompute only the nodes for which the cache is
+/// invalid.
 ///
 /// The optimisers always **maximise** the cost.
 pub trait TreeSearchCost {
