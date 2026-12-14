@@ -423,6 +423,7 @@ impl QMatrixMaker for TN93 {
                 params.len()
             );
         }
+        validate_dna_rates(params)?;
 
         let mut q = RateMatrix::zeros(DNA_N, DNA_N);
         tn93_q(&mut q, &freqs, params);
@@ -448,6 +449,7 @@ impl QMatrix for TN93 {
         &self.params
     }
     fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
+        validate_dna_rates(&[value])?;
         self.params[param] = value;
         tn93_q(&mut self.q, &self.freqs, &self.params);
         Ok(())
