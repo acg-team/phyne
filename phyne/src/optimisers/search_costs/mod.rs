@@ -40,7 +40,7 @@ pub static PARAM_RANGE_DUMMY: ParamRange = (0.0, 0.0);
 ///
 /// Costs that marginalise over ancestral sequences (e.g., log-likelihood under a
 /// [substitution model](crate::substitution_models::SubstitutionCost) or [PIP](crate::pip_model::PIPCost) require
-/// only a leaf sequence alignment, as the ancestral sequences are integrated out. However, costs that co-estimate
+/// only a leaf sequence alignment. However, costs that co-estimate
 /// homology paths (e.g. [TKF](crate::tkf_model::TKFCost)) may change the ancestral sequence alignment, while the leaf
 /// sequence alignment stays fixed.
 ///
