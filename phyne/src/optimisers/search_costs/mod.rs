@@ -140,9 +140,7 @@ pub trait ModelSearchCost {
     /// ([`PARAM_RANGE_POSITIVE`]) for rates, by its index (`param_idx`). The index must be in the range
     /// `[0, param_count())`.
     ///
-    /// The model optimiser searches between `min` and the smaller of `max` and 100 times the current parameter value,
-    /// so the current value must lie within that interval. Negative and NaN proposals are clamped to 0, so parameters
-    /// that need negative values are not supported.
+    /// The model optimiser searches between `min` and the smaller of `max` and 100 times the current parameter value.
     fn param_range(&self, param_idx: usize) -> ParamRange;
 
     /// Returns the equilibrium frequencies of the characters in the model.
