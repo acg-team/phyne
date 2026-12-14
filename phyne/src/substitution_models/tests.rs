@@ -433,14 +433,48 @@ fn dna_tn93_default() {
 }
 
 #[test]
-fn dna_tn93_incorrect() {
-    assert!(SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 0.19], &[0.5970915]).is_err());
+fn dna_tn93_invalid_inputs() {
+    assert_matches!(
+        SubstModel::<TN93>::new(&[], &[2.0, 1.0, 3.0, 6.0, 0.5]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::FrequencyCount { .. }
+        ))
+    );
 
-    assert!(SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 1.19], &[0.5, 0.6, 0.3]).is_err());
+    assert_matches!(
+        SubstModel::<TN93>::new(&[-0.1, 0.26, 0.33, 0.19], &[2.0, 1.0, 3.0, 6.0, 0.5]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::NegativeFrequency { .. }
+        ))
+    );
 
-    assert!(SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 0.19], &[0.5, 0.6, 0.3, 0.56]).is_err());
+    assert_matches!(
+        SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 1.19], &[0.5, 0.6, 0.3]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::FrequencySum { .. }
+        ))
+    );
 
-    assert!(SubstModel::<TN93>::new(&[], &[2.0, 1.0, 3.0]).is_err());
+    assert_matches!(
+        SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 0.19], &[0.5970915]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::ParameterCount { .. }
+        ))
+    );
+
+    assert_matches!(
+        SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 0.19], &[0.5, 0.6, 0.3, 0.56]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::ParameterCount { .. }
+        ))
+    );
+
+    assert_matches!(
+        SubstModel::<TN93>::new(&EQUAL_DNA_FREQS, &[1.0, -2.0]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::NegativeRate { .. }
+        ))
+    );
 }
 
 #[test]
