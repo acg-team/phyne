@@ -86,6 +86,8 @@ pub enum SubstitutionModelError {
         expected: usize,
         actual: usize,
     },
+    #[error("{name}: one or more rates provided are negative")]
+    NegativeRate { name: String },
 }
 
 #[derive(Error, Debug)]
