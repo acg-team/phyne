@@ -46,7 +46,7 @@ pub static PARAM_RANGE_DUMMY: ParamRange = (0.0, 0.0);
 ///
 /// Cost function compatibility with specific tree moves is defined by the
 /// [`Compatible`](crate::optimisers::topo_optimiser::Compatible) trait. NNI moves are compatible with all cost
-/// functions implemented in `Phyne`. SPR movel are compatible with substitution, PIP and parsimony cost functions,
+/// functions implemented in `Phyne`. SPR moves are compatible with substitution, PIP and parsimony cost functions,
 /// but not with the TKF cost function.
 ///
 /// The optimisers always **maximise** the cost.
