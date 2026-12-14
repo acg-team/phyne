@@ -120,7 +120,7 @@ fn protein_freqs_not_updated() {
 #[cfg(test)]
 fn param_fixed_template<Q: QMatrix>(mut model: SubstModel<Q>) {
     // parameters should not change for JC69
-    model.set_param(0, 66.0);
+    assert!(model.set_param(0, 66.0).is_err());
     assert!(model.params().is_empty());
 }
 
@@ -133,7 +133,7 @@ fn dna_params_fixed() {
 fn params_updated_template<Q: QMatrix>(mut model: SubstModel<Q>, new_params: &[f64]) {
     // parameters should change for K80, HKY, TN93, and GTR
     for (i, &param) in new_params.iter().enumerate() {
-        model.set_param(i, param);
+        assert!(model.set_param(i, param).is_ok());
     }
     assert_eq!(model.params(), new_params);
 }
@@ -443,7 +443,7 @@ fn dna_normalised_param_change() {
     let k80_old = k80.clone();
     assert_eq!(k80.params(), &[3.0]);
 
-    k80.set_param(0, 10.0);
+    assert!(k80.set_param(0, 10.0).is_ok());
     assert_eq!(k80.q().diagonal().component_mul(k80.freqs()).sum(), -1.0);
     assert_eq!(k80.params(), &[10.0]);
     assert_ne!(k80.params(), k80_old.params());
@@ -597,7 +597,7 @@ fn change_logl_on_param_change_template<Q: QMatrix>(model: SubstModel<Q>) {
 
     for i in 0..c.param_count() {
         let logl = c.cost();
-        c.set_param(i, 100.0);
+        assert!(c.set_param(i, 100.0).is_ok());
         assert_ne!(logl, c.cost());
     }
 }
@@ -617,7 +617,7 @@ fn same_likelihood_on_param_change() {
     let model = SubstModel::<JC69>::default();
     let mut c = SCB::new(model, info).build().unwrap();
     let logl = c.cost();
-    c.set_param(0, 100.0);
+    assert!(c.set_param(0, 100.0).is_err());
     assert_eq!(logl, c.cost());
 }
 
@@ -1337,7 +1337,7 @@ fn modify_model_params_costs_match_template<Q: QMatrix + QMatrixMaker>(model: Su
     let logl = c.cost();
 
     // The likelihood should change if we change model parameters
-    c.set_param(0, 0.5);
+    assert!(c.set_param(0, 0.5).is_ok());
 
     let logl2 = c.cost();
     assert_eq!(logl2, c.cost());

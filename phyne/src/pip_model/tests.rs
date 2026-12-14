@@ -552,11 +552,10 @@ fn pip_likelihood_huelsenbeck_example_hky() {
     assert_relative_eq!(c.cost(), -372.1419048976677, epsilon = 1e-6);
 
     // Check that model update works
-    c.set_param(0, 1.2);
-    c.set_param(1, 0.45);
-    c.set_freqs(frequencies!(&[0.25, 0.25, 0.25, 0.25]))
-        .unwrap();
-    c.set_param(2, 1.0);
+    assert!(c.set_param(0, 1.2).is_ok());
+    assert!(c.set_param(1, 0.45).is_ok());
+    assert!(c.set_freqs(frequencies!(&[0.25, 0.25, 0.25, 0.25])).is_ok());
+    assert!(c.set_param(2, 1.0).is_ok());
     assert_relative_eq!(c.cost(), -361.18634412281443, epsilon = 1e-6); // value from the python script
 }
 
@@ -990,7 +989,7 @@ fn modify_model_params_costs_match_template<Q: QMatrix + QMatrixMaker + Default>
     let logl = c.cost();
 
     // The likelihood should change if we change model parameters
-    c.set_param(0, 0.5);
+    assert!(c.set_param(0, 0.5).is_ok());
 
     let logl2 = c.cost();
     assert_eq!(logl2, c.cost());

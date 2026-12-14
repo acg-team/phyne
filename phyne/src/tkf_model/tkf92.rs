@@ -371,17 +371,17 @@ mod private_tests {
 
         let new_rate = f64::EPSILON;
         let end_rate = 2.0;
-        model1.set_param(rate_idx, new_rate);
-        model1.set_param(rate_idx, end_rate);
-        model2.set_param(rate_idx, end_rate);
+        assert!(model1.set_param(rate_idx, new_rate).is_ok());
+        assert!(model1.set_param(rate_idx, end_rate).is_ok());
+        assert!(model2.set_param(rate_idx, end_rate).is_ok());
         assert_eq!(model1.lambda(), model2.lambda());
         assert_eq!(model1.mu(), model2.mu());
 
         let new_ratio = 1.0 - f64::EPSILON;
         let end_ratio = 0.5;
-        model1.set_param(ratio_idx, new_ratio);
-        model1.set_param(ratio_idx, end_ratio);
-        model2.set_param(ratio_idx, end_ratio);
+        assert!(model1.set_param(ratio_idx, new_ratio).is_ok());
+        assert!(model1.set_param(ratio_idx, end_ratio).is_ok());
+        assert!(model2.set_param(ratio_idx, end_ratio).is_ok());
         assert_eq!(model1.lambda(), model2.lambda());
         assert_eq!(model1.mu(), model2.mu());
     }
@@ -390,7 +390,9 @@ mod private_tests {
     fn tkf92_set_lambda() {
         let mut model = TKF92IndelModel::new(&[1.0, 2.0, 0.5]).unwrap();
         let new_lambda = 0.5;
-        model.set_param(usize::from(TKF92SearchParameters::Lambda), new_lambda);
+        assert!(model
+            .set_param(usize::from(TKF92SearchParameters::Lambda), new_lambda)
+            .is_ok());
         assert_eq!(model.lambda(), new_lambda);
         assert_eq!(model.mu(), 2.0);
         assert_eq!(model.r(), 0.5);
@@ -402,7 +404,9 @@ mod private_tests {
     fn tkf92_set_mu() {
         let mut model = TKF92IndelModel::new(&[1.0, 2.0, 0.5]).unwrap();
         let new_mu = 3.0;
-        model.set_param(usize::from(TKF92SearchParameters::Mu), new_mu);
+        assert!(model
+            .set_param(usize::from(TKF92SearchParameters::Mu), new_mu)
+            .is_ok());
         assert_eq!(model.lambda(), 1.0);
         assert_eq!(model.mu(), new_mu);
         assert_eq!(model.r(), 0.5);
@@ -417,7 +421,9 @@ mod private_tests {
     fn tkf92_set_r() {
         let mut model = TKF92IndelModel::new(&[1.0, 2.0, 0.5]).unwrap();
         let new_r = 0.25;
-        model.set_param(usize::from(TKF92SearchParameters::R), new_r);
+        assert!(model
+            .set_param(usize::from(TKF92SearchParameters::R), new_r)
+            .is_ok());
         assert_eq!(model.lambda(), 1.0);
         assert_eq!(model.mu(), 2.0);
         assert_eq!(model.r(), new_r);
@@ -430,7 +436,9 @@ mod private_tests {
         let mut model = TKF92IndelModel::new(&[1.0, 5.0, 0.5]).unwrap();
         let initial_rate = model.param(usize::from(TKF92SearchParameters::Rate));
         let new_ratio = 0.5;
-        model.set_param(usize::from(TKF92SearchParameters::Ratio), new_ratio);
+        assert!(model
+            .set_param(usize::from(TKF92SearchParameters::Ratio), new_ratio)
+            .is_ok());
         assert_eq!(model.lambda(), 2.0);
         assert_eq!(model.mu(), 4.0);
         assert_eq!(model.r(), 0.5);
@@ -449,7 +457,9 @@ mod private_tests {
         let mut model = TKF92IndelModel::new(&[1.0, 2.0, 0.5]).unwrap();
         let initial_ratio = model.param(usize::from(TKF92SearchParameters::Ratio));
         let new_rate = 3.0;
-        model.set_param(usize::from(TKF92SearchParameters::Rate), new_rate);
+        assert!(model
+            .set_param(usize::from(TKF92SearchParameters::Rate), new_rate)
+            .is_ok());
         assert_eq!(model.lambda(), 2.0);
         assert_eq!(model.mu(), 4.0);
         assert_eq!(model.r(), 0.5);
