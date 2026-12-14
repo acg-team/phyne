@@ -62,11 +62,15 @@ pub trait TreeSearchCost {
     /// Replaces the current tree with the given `tree` where the modified parts are marked as dirty.
     ///
     /// `tree` is expected to be a valid modification of the current tree (e.g. the result of an SPR or NNI move or a
-    /// branch length change). Its dirty set (`tree.dirty`) must contain every node whose subtree, branch length or
-    /// neighbourhood changed. Implementations use it to recompute only the affected nodes on the next call to
-    /// [`cost`](Self::cost), and then clear it.
+    /// branch length change). Its dirty set (`tree.dirty`) contains the nodes whose subtree or branch length changed.
     /// This is not enforced by the trait, so passing a tree that is not a valid modification of the existing tree or
-    /// a tree with a wrong dirty set results in a stale or incorrect cost.
+    /// a tree with a wrong dirty set can result in a stale or incorrect cost.
+    ///
+    /// Upon the next call to [`cost`](Self::cost), the implementor should use the `tree.dirty` information to update
+    /// the affected cached values, ensure that any dependent values are also updated as necessary (e.g. cached
+    /// conditional probabilities in the ancestral nodes not directly affected by the move), and clear the dirty set
+    /// afterwards. For [TKF](crate::tkf_model::TKFCost) models, the ancestral alignment may also change when the cost
+    /// is computed on an updated tree.
     fn update_tree(&mut self, tree: Tree);
 
     /// Returns the tree that the cost is currently computed for.
