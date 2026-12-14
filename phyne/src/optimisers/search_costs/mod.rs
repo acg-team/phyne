@@ -69,8 +69,8 @@ pub trait TreeSearchCost {
     /// Upon the next call to [`cost`](Self::cost), the implementor should use the `tree.dirty` information to update
     /// the affected cached values, ensure that any dependent values are also updated as necessary (e.g. cached
     /// conditional probabilities in the ancestral nodes not directly affected by the move), and clear the dirty set
-    /// afterwards. For [TKF](crate::tkf_model::TKFCost) models, the ancestral alignment may also change when the cost
-    /// is computed on an updated tree.
+    /// afterwards. For [TKF](crate::tkf_model::TKFCost) models, the ancestral alignment may also change when the tree
+    /// is updated, for example, to ensure that Dollo's principle of at most one insertion per column is maintained.
     fn update_tree(&mut self, tree: Tree);
 
     /// Returns the tree that the cost is currently computed for.
