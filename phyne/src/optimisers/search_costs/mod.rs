@@ -38,6 +38,12 @@ pub static PARAM_RANGE_DUMMY: ParamRange = (0.0, 0.0);
 /// Implementors usually cache per-node intermediate results and recompute only the nodes for which the cache is
 /// invalid.
 ///
+/// Costs that marginalise over ancestral sequences (e.g., log-likelihood under a
+/// [substitution model](crate::substitution_models::SubstitutionCost) or [PIP](crate::pip_model::PIPCost) require
+/// only a leaf sequence alignment, as the ancestral sequences are integrated out. However, costs that co-estimate
+/// homology paths (e.g. [TKF](crate::tkf_model::TKFCost)) may change the ancestral sequence alignment, while the leaf
+/// sequence alignment stays fixed.
+///
 /// The optimisers always **maximise** the cost.
 pub trait TreeSearchCost {
     /// Returns the value of the cost function for the current tree, e.g. the log-likelihood of the alignment given the
