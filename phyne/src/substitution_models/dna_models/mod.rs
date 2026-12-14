@@ -199,6 +199,7 @@ impl QMatrix for K80 {
         &self.kappa
     }
     fn set_param(&mut self, _: usize, value: f64) -> Result<()> {
+        validate_dna_rates(&[value])?;
         self.kappa[0] = value;
         k80_q(&mut self.q, value);
         Ok(())
