@@ -6,8 +6,9 @@ use argmin::core::{CostFunction, Executor, IterState, State};
 use argmin::solver::brent::BrentOpt;
 use log::{debug, info};
 
-use crate::likelihood::TreeSearchCost;
-use crate::optimisers::{SingleValOptResult, StopCondition, TreeOptimisationResult};
+use crate::optimisers::{
+    SingleValOptResult, StopCondition, TreeOptimisationResult, TreeSearchCost,
+};
 use crate::tree::NodeIdx;
 use crate::{Result, MAX_BLEN};
 
@@ -176,7 +177,7 @@ mod private_tests {
     use std::path::Path;
 
     use crate::alignment::MSA;
-    use crate::likelihood::TreeSearchCost;
+    use crate::optimisers::TreeSearchCost;
     use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
     use crate::pip_model::{PIPCostBuilder as PIPCB, PIPModel};
     use crate::substitution_models::{

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use phyne::likelihood::ModelSearchCost;
+use phyne::optimisers::ModelSearchCost;
 use phyne::phylo_info::PhyloInfoBuilder;
 use phyne::pip_model::{PIPCostBuilder, PIPModel};
 use phyne::substitution_models::GTR;

@@ -8,8 +8,9 @@ use log::info;
 
 use phyne::alignment::MSA;
 use phyne::evolutionary_models::FrequencyOptimisation;
-use phyne::likelihood::{ModelSearchCost, TreeSearchCost};
-use phyne::optimisers::{Compatible, ModelOptimiser, SprOptimiser, TopologyOptimiser};
+use phyne::optimisers::{
+    Compatible, ModelOptimiser, ModelSearchCost, SprOptimiser, TopologyOptimiser, TreeSearchCost,
+};
 use phyne::pip_model::PIPCost;
 use phyne::random::FakeGenerator;
 use phyne::substitution_models::{QMatrix, HKY, WAG};

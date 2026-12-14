@@ -4,9 +4,10 @@ use approx::relative_eq;
 use itertools::Itertools;
 use log::{debug, info};
 
-use crate::likelihood::TreeSearchCost;
-use crate::optimisers::move_optimiser::{MoveCostInfo, MoveOptimiser};
-use crate::optimisers::optimise_branch;
+use crate::optimisers::{
+    move_optimiser::{MoveCostInfo, MoveOptimiser},
+    optimise_branch, TreeSearchCost,
+};
 use crate::tree::{NodeIdx, Tree};
 use crate::{bail, Result};
 

@@ -9,7 +9,7 @@ use nalgebra::{DMatrix, DVector};
 
 use crate::alignment::AncestralAlignment;
 use crate::evolutionary_models::FreqVector;
-use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
+use crate::optimisers::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::random::FakeGenerator;
 use crate::tkf_model::reestimate::EdgeSeqsReestimator;
@@ -489,7 +489,7 @@ impl<T: TKFModel, AA: AncestralAlignment> TKFIndelCost<T, AA> {
 /// # Example
 /// ```rust
 /// use phyne::alignment::{Alignment, AncestralAlignment, Sequences, MASA};
-/// use phyne::likelihood::ModelSearchCost;
+/// use phyne::optimisers::ModelSearchCost;
 /// use phyne::tkf_model::{TKF92IndelModel, TKFIndelCostBuilder};
 /// use phyne::{record_wo_desc as record, tree};
 ///

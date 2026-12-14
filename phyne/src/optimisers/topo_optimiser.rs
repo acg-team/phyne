@@ -5,10 +5,9 @@ use log::{debug, info};
 use rand::{Rng, SeedableRng};
 
 use crate::alignment::{Alignment, AncestralAlignment};
-use crate::likelihood::TreeSearchCost;
 use crate::optimisers::{
     BranchOptimiser, MoveCostInfo, MoveOptimiser, NniOptimiser, SprOptimiser, StopCondition,
-    TreeOptimisationResult,
+    TreeOptimisationResult, TreeSearchCost,
 };
 use crate::parsimony::scoring::ParsimonyScoring;
 use crate::parsimony::{BasicParsimonyCost, DolloParsimonyCost};
@@ -89,8 +88,7 @@ where
     ///
     /// # Example
     /// ```rust
-    /// use phyne::likelihood::TreeSearchCost;
-    /// use phyne::optimisers::{SprOptimiser, TopologyOptimiser};
+    /// use phyne::optimisers::{SprOptimiser, TreeSearchCost, TopologyOptimiser};
     /// use phyne::phylo_info::PhyloInfoBuilder;
     /// use phyne::random::DefaultGenerator;
     /// use phyne::substitution_models::{K80, SubstModel, SubstitutionCostBuilder};
@@ -232,7 +230,7 @@ mod private_tests {
     use std::path::Path;
 
     use crate::alignment::MSA;
-    use crate::likelihood::TreeSearchCost;
+    use crate::optimisers::TreeSearchCost;
     use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
     use crate::pip_model::{PIPCostBuilder as PIPCB, PIPModel};
     use crate::random::FakeGenerator;

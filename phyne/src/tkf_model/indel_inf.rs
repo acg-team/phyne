@@ -6,8 +6,7 @@ use rand::{Rng, SeedableRng};
 use crate::alignment::{Alignment, AncestralAlignment};
 use crate::asr::AncestralSequenceReconstruction;
 use crate::evolutionary_models::FrequencyOptimisation;
-use crate::likelihood::ModelSearchCost;
-use crate::optimisers::{ModelOptimiser, StopCondition};
+use crate::optimisers::{ModelOptimiser, ModelSearchCost, StopCondition};
 use crate::parsimony_presence_absence::ParsimonyPresenceAbsence;
 use crate::phylo_info::PhyloInfo;
 use crate::random::{DefaultGenerator, DefaultRng, RandomGenerator};
@@ -228,7 +227,7 @@ mod tests {
 
     use crate::alignment::{Alignment, AncestralAlignment, Sequences, MASA, MSA};
     use crate::asr::AncestralSequenceReconstruction;
-    use crate::likelihood::ModelSearchCost;
+    use crate::optimisers::ModelSearchCost;
     use crate::parsimony_presence_absence::ParsimonyPresenceAbsence;
     use crate::random::DefaultGenerator;
     use crate::tkf_model::{TKF92IndelModel, TKFIndelCostBuilder, TKFModel};

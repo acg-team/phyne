@@ -9,7 +9,7 @@ use crate::asr::AncestralSequenceReconstruction;
 use crate::error::{Error, EvolutionaryModelError};
 use crate::evolutionary_models::RateMatrix;
 use crate::io::read_sequences;
-use crate::likelihood::ModelSearchCost;
+use crate::optimisers::ModelSearchCost;
 use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
 use crate::pip_model::{
     PIPCost, PIPCostBuilder as PIPB, PIPIndels, PIPModel, PIPModelInfo, PIP_PARAM_N,
@@ -901,7 +901,7 @@ fn setup_test_pip_cost<Q: QMatrix>(model: PIPModel<Q>) -> PIPCost<Q, MSA> {
 
 #[cfg(test)]
 fn dirty_tree_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(model: PIPModel<Q>) {
-    use crate::likelihood::TreeSearchCost;
+    use crate::optimisers::TreeSearchCost;
 
     let mut c = setup_test_pip_cost::<Q>(model.clone());
     let cost_before = c.clone();
@@ -938,7 +938,7 @@ fn dirty_tree_costs_match() {
 
 #[cfg(test)]
 fn dirty_branch_costs_match_template<Q: QMatrix + Default>() {
-    use crate::likelihood::TreeSearchCost;
+    use crate::optimisers::TreeSearchCost;
 
     let info = setup_test_info(Q::alphabet());
 

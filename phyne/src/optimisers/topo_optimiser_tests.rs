@@ -5,10 +5,9 @@ use approx::assert_relative_eq;
 
 use crate::alignment::{block_borders_enforced_by_ancestral_seqs, Alignment, Sequences, MSA};
 use crate::evolutionary_models::FrequencyOptimisation::Empirical;
-use crate::likelihood::TreeSearchCost;
 use crate::optimisers::{
     BranchOptimiser, ModelOptimiser, NniOptimiser, SprOptimiser, StopCondition, TopologyOptimiser,
-    TreeOptimisationResult,
+    TreeOptimisationResult, TreeSearchCost,
 };
 use crate::parsimony::{scoring::ModelScoringBuilder, BasicParsimonyCost, DolloParsimonyCost};
 use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};

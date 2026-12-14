@@ -4,7 +4,7 @@ use log::{info, warn};
 use rand::{Rng, SeedableRng};
 
 use crate::alignment::{block_borders_enforced_by_ancestral_seqs, AncestralAlignment, Mapping};
-use crate::likelihood::TreeSearchCost;
+use crate::optimisers::TreeSearchCost;
 use crate::phylo_info::PhyloInfo;
 use crate::random::RandomGenerator;
 use crate::tkf_model::reestimate::cache::{
@@ -166,7 +166,7 @@ struct BackTrackingResult {
 /// # use phyne::Result;
 /// # fn main() -> Result<()> {
 /// use phyne::alignment::{AncestralAlignment, block_borders_enforced_by_ancestral_seqs};
-/// use phyne::likelihood::ModelSearchCost;
+/// use phyne::optimisers::ModelSearchCost;
 /// use phyne::phylo_info::PhyloInfoBuilder;
 /// use phyne::random::DefaultGenerator;
 /// use phyne::tkf_model::{EdgeSeqsReestimator, TKF92IndelModel, TKFIndelCostBuilder};

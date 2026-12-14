@@ -6,8 +6,9 @@ use argmin::solver::brent::BrentOpt;
 use log::{debug, info, warn};
 
 use crate::evolutionary_models::FrequencyOptimisation;
-use crate::likelihood::ModelSearchCost;
-use crate::optimisers::{ModelOptimisationResult, SingleValOptResult, StopCondition};
+use crate::optimisers::{
+    ModelOptimisationResult, ModelSearchCost, SingleValOptResult, StopCondition,
+};
 use crate::Result;
 
 pub struct ModelOptimiser<C: ModelSearchCost + Display + Clone> {
@@ -159,12 +160,7 @@ impl<C: ModelSearchCost> CostFunction for ParamOptimiser<C> {
     type Output = f64;
 
     fn cost(&self, value: &f64) -> anyhow::Result<f64> {
-        let value = if value.is_nan() || value.is_sign_negative() {
-            0.0
-        } else {
-            *value
-        };
-        self.cost.borrow_mut().set_param(self.param, value);
+        self.cost.borrow_mut().set_param(self.param, *value);
         Ok(-self.cost.borrow().cost())
     }
 
@@ -180,7 +176,7 @@ mod tests {
 
     use assert_matches::assert_matches;
 
-    use crate::likelihood::ModelSearchCost;
+    use crate::optimisers::ModelSearchCost;
     use crate::phylo_info::PhyloInfoBuilder as PIB;
     use crate::pip_model::{PIPCostBuilder as PIPCB, PIPModel};
     use crate::substitution_models::{
