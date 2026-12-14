@@ -774,4 +774,21 @@ mod tests {
         assert_eq!(model.params().len(), GTR::param_count());
         assert_eq!(model.params(), &DEFAULT_GTR_RATES);
     }
+
+    #[test]
+    fn jc69_create_valid() {
+        let model = JC69::create(&EQUAL_FREQS, &[]);
+        assert!(model.is_ok());
+    }
+
+    #[test]
+    fn jc69_create_with_params() {
+        let model = JC69::create(&EQUAL_FREQS, &[0.1]);
+        assert_matches!(
+            model,
+            Err(Error::SubstitutionModel(
+                SubstitutionModelError::ParameterCount { .. }
+            ))
+        );
+    }
 }
