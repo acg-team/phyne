@@ -4,9 +4,9 @@ use approx::relative_eq;
 use nalgebra::DMatrix;
 
 use crate::alphabets::{Alphabet, AMINOACID_INDEX};
-use crate::evolutionary_models::{FreqVector, RateMatrix, FREQUENCY_EPSILON};
+use crate::evolutionary_models::{FreqVector, RateMatrix};
 use crate::likelihood::{ParamRange, PARAM_RANGE_DUMMY};
-use crate::substitution_models::{QMatrix, QMatrixMaker};
+use crate::substitution_models::{QMatrix, QMatrixMaker, FREQUENCY_EPSILON};
 use crate::{bail, frequencies, Result};
 
 pub(crate) mod protein_generics;
@@ -138,7 +138,7 @@ macro_rules! define_protein_model {
                 &[]
             }
 
-            fn n(&self) -> usize {
+            fn n() -> usize {
                 PROTEIN_N
             }
 

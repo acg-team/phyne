@@ -1,12 +1,15 @@
+use rstest::rstest;
+
 use std::ops::Mul;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use approx::assert_relative_eq;
 use assert_matches::assert_matches;
 
 use crate::alignment::{Alignment, Sequences, MSA};
-use crate::alphabets::{Alphabet, AMINOACIDS, GAP};
-use crate::evolutionary_models::{EvoModel, FreqVector, ProbabilityMatrix, RateMatrix};
+use crate::alphabets::{Alphabet, GAP};
+use crate::evolutionary_models::{FreqVector, ProbabilityMatrix, RateMatrix};
 use crate::io::read_sequences;
 use crate::likelihood::ModelSearchCost;
 use crate::parsimony::{DiagonalZeros as Z, ParsimonyModel, Rounding as R};
@@ -14,7 +17,7 @@ use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
 use crate::substitution_models::{
     dna_models::{GTR, HKY, JC69, K80, TN93},
     protein_models::{BLOSUM, HIVB, WAG},
-    QMatrix, QMatrixMaker, SubstModel, SubstitutionCostBuilder as SCB,
+    QMatrix, QMatrixMaker, SubstModel, SubstitutionCostBuilder as SCB, FREQUENCY_EPSILON,
 };
 use crate::{frequencies, record_wo_desc as record, tree, Error, SubstitutionModelError};
 
@@ -28,6 +31,11 @@ const EQUAL_DNA_FREQS: [f64; 4] = [0.25; 4];
 
 #[cfg(test)]
 const EQUAL_PROTEIN_FREQS: [f64; 20] = [1.0 / 20.0; 20];
+
+static T: LazyLock<usize> = LazyLock::new(|| Alphabet::dna().index(&b'T'));
+static C: LazyLock<usize> = LazyLock::new(|| Alphabet::dna().index(&b'C'));
+static A: LazyLock<usize> = LazyLock::new(|| Alphabet::dna().index(&b'A'));
+static G: LazyLock<usize> = LazyLock::new(|| Alphabet::dna().index(&b'G'));
 
 #[cfg(test)]
 fn freqs_cannot_change_template<Q: QMatrix>(mut model: SubstModel<Q>) {
@@ -143,9 +151,10 @@ fn dna_jc69_correct() {
     let jc69 = SubstModel::<JC69>::default();
     let jc69_2 = SubstModel::<JC69>::new(&EQUAL_DNA_FREQS, &[]).unwrap();
     assert_eq!(jc69, jc69_2);
-    assert_relative_eq!(jc69.rate(b'A', b'A'), -1.0);
-    assert_relative_eq!(jc69.rate(b'A', b'C'), 1.0 / 3.0);
-    assert_relative_eq!(jc69.rate(b'G', b'T'), 1.0 / 3.0);
+
+    assert_relative_eq!(jc69.q()[(*A, *A)], -1.0);
+    assert_relative_eq!(jc69.q()[(*A, *C)], 1.0 / 3.0);
+    assert_relative_eq!(jc69.q()[(*G, *T)], 1.0 / 3.0);
     assert_relative_eq!(jc69.freqs(), &frequencies!(&EQUAL_DNA_FREQS));
 }
 
@@ -178,9 +187,10 @@ fn dna_k80_default() {
     let k80 = SubstModel::<K80>::default();
     let k801 = SubstModel::<K80>::new(&EQUAL_DNA_FREQS, &[DEFAULT_TS_TV_RATIO]).unwrap();
     assert_eq!(k80, k801);
-    assert_relative_eq!(k80.rate(b'A', b'A'), -1.0);
-    assert_relative_eq!(k80.rate(b'T', b'A'), 1.0 * 0.25);
-    assert_relative_eq!(k80.rate(b'A', b'G'), 2.0 * 0.25);
+
+    assert_relative_eq!(k80.q()[(*A, *A)], -1.0);
+    assert_relative_eq!(k80.q()[(*T, *A)], 1.0 * 0.25);
+    assert_relative_eq!(k80.q()[(*A, *G)], 2.0 * 0.25);
     assert_relative_eq!(k80.freqs(), &frequencies!(&EQUAL_DNA_FREQS));
     assert_eq!(k80.params(), &[DEFAULT_TS_TV_RATIO]);
 }
@@ -299,12 +309,18 @@ fn dna_gtr_default() {
     let gtr2 = SubstModel::<GTR>::new(&EQUAL_DNA_FREQS, &DEFAULT_GTR_RATES).unwrap();
     assert_eq!(gtr.freqs(), &frequencies!(&EQUAL_DNA_FREQS));
     assert_eq!(gtr.params(), &DEFAULT_GTR_RATES);
-    assert_eq!(gtr.q()[(0, 0)], -1.0);
-    assert!(gtr.rate(b'T', b'T') < 0.0);
-    assert!(gtr.rate(b'A', b'A') < 0.0);
-    assert_relative_eq!(gtr.rate(b'T', b'C'), gtr.rate(b'C', b'T'));
-    assert_relative_eq!(gtr.rate(b'A', b'G'), gtr.rate(b'G', b'A'));
+
     assert_eq!(gtr, gtr2);
+
+    for char in [*A, *C, *G, *T] {
+        assert_eq!(gtr.q()[(char, char)], -1.0);
+        for char2 in [*A, *C, *G, *T] {
+            // Check symmetry
+            if char != char2 {
+                assert_relative_eq!(gtr.q()[(char, char2)], gtr.q()[(char2, char)]);
+            }
+        }
+    }
 }
 
 #[test]
@@ -367,21 +383,22 @@ fn dna_tn93_correct() {
     assert_relative_eq!(tn93.q(), &expected_q);
     assert_relative_eq!(tn93.q().diagonal().component_mul(&expected_pi).sum(), -1.0);
     assert_relative_eq!(tn93.freqs(), &expected_pi);
+
     assert_relative_eq!(
-        tn93.rate(b'T', b'C') * expected_pi[0],
-        tn93.rate(b'C', b'T') * expected_pi[1],
+        tn93.q()[(*T, *C)] * expected_pi[*T],
+        tn93.q()[(*C, *T)] * expected_pi[*C],
     );
     assert_relative_eq!(
-        tn93.rate(b'A', b'G') * expected_pi[2],
-        tn93.rate(b'G', b'A') * expected_pi[3],
+        tn93.q()[(*A, *G)] * expected_pi[*A],
+        tn93.q()[(*G, *A)] * expected_pi[*G],
     );
     assert_relative_eq!(
-        tn93.rate(b'T', b'A') * expected_pi[0],
-        tn93.rate(b'A', b'T') * expected_pi[2],
+        tn93.q()[(*T, *A)] * expected_pi[*T],
+        tn93.q()[(*A, *T)] * expected_pi[*A],
     );
     assert_relative_eq!(
-        tn93.rate(b'C', b'G') * expected_pi[1],
-        tn93.rate(b'G', b'C') * expected_pi[3],
+        tn93.q()[(*C, *G)] * expected_pi[*C],
+        tn93.q()[(*G, *C)] * expected_pi[*G],
     );
 }
 
@@ -433,44 +450,40 @@ fn dna_normalised_param_change() {
     assert_ne!(k80.q(), k80_old.q());
 }
 
-#[cfg(test)]
-fn protein_correct_access_template<Q: QMatrix>(model: SubstModel<Q>) {
+#[rstest]
+#[case::jc69(SubstModel::<JC69>::default())]
+#[case::k80(SubstModel::<K80>::default())]
+#[case::hky(SubstModel::<HKY>::default())]
+#[case::tn93(SubstModel::<TN93>::default())]
+#[case::gtr(SubstModel::<GTR>::default())]
+#[case::wag(SubstModel::<WAG>::default())]
+#[case::hivb(SubstModel::<HIVB>::default())]
+#[case::blosum(SubstModel::<BLOSUM>::default())]
+fn substitution_model_correct_access<Q: QMatrix>(#[case] model: SubstModel<Q>) {
     // Access all rates to ensure correct indexing
-    for i in AMINOACIDS.iter() {
-        for j in AMINOACIDS.iter() {
-            model.rate(*i, *j);
+    for i in model.alphabet().symbols() {
+        for j in model.alphabet().symbols() {
+            let index_i = model.alphabet().index(i);
+            let index_j = model.alphabet().index(j);
+            assert!(model.q()[(index_i, index_j)].is_finite());
         }
     }
 }
 
-#[test]
-fn protein_correct_access() {
-    protein_correct_access_template(SubstModel::<WAG>::default());
-    protein_correct_access_template(SubstModel::<HIVB>::default());
-    protein_correct_access_template(SubstModel::<BLOSUM>::default());
-}
-
-#[cfg(test)]
-fn protein_gap_access_template<Q: QMatrix>(model: SubstModel<Q>) {
-    model.rate(GAP, b'L');
-}
-
-#[test]
+#[rstest]
+#[case::jc69(SubstModel::<JC69>::default())]
+#[case::k80(SubstModel::<K80>::default())]
+#[case::hky(SubstModel::<HKY>::default())]
+#[case::tn93(SubstModel::<TN93>::default())]
+#[case::gtr(SubstModel::<GTR>::default())]
+#[case::wag(SubstModel::<WAG>::default())]
+#[case::hivb(SubstModel::<HIVB>::default())]
+#[case::blosum(SubstModel::<BLOSUM>::default())]
 #[should_panic]
-fn protein_incorrect_access_wag() {
-    protein_gap_access_template(SubstModel::<WAG>::default());
-}
-
-#[test]
-#[should_panic]
-fn protein_incorrect_access_hivb() {
-    protein_gap_access_template(SubstModel::<HIVB>::default());
-}
-
-#[test]
-#[should_panic]
-fn protein_incorrect_access_blosum() {
-    protein_gap_access_template(SubstModel::<BLOSUM>::default());
+fn substitution_model_wrong_access<Q: QMatrix>(#[case] model: SubstModel<Q>) {
+    let index_gap = model.alphabet().index(&GAP);
+    let index_valid = model.alphabet().index(&b'A');
+    _ = model.q()[(index_gap, index_valid)];
 }
 
 #[cfg(test)]
@@ -582,7 +595,7 @@ fn change_logl_on_param_change_template<Q: QMatrix>(model: SubstModel<Q>) {
     let info = setup_cb_example_phylo_info();
     let mut c = SCB::new(model, info).build().unwrap();
 
-    for i in 0..c.model.params().len() {
+    for i in 0..c.param_count() {
         let logl = c.cost();
         c.set_param(i, 100.0);
         assert_ne!(logl, c.cost());
@@ -1421,8 +1434,6 @@ fn dna_degenerate_freqs() {
 fn degenerate_freqs_w_precision_template<Q: QMatrix + QMatrixMaker>(params: &[f64]) {
     let n = Q::alphabet().len();
     for i in 0..n {
-        use crate::evolutionary_models::FREQUENCY_EPSILON;
-
         let mut degenerate_freqs = vec![0.0; n];
         degenerate_freqs[i] = 1.0 - FREQUENCY_EPSILON / std::f64::consts::E;
 

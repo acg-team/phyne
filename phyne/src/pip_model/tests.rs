@@ -7,7 +7,7 @@ use crate::alignment::{Alignment, AncestralAlignment, Sequences, MASA, MSA};
 use crate::alphabets::{Alphabet, AMINOACIDS as aas, GAP, NUCLEOTIDES as nucls};
 use crate::asr::AncestralSequenceReconstruction;
 use crate::error::{Error, EvolutionaryModelError};
-use crate::evolutionary_models::{EvoModel, RateMatrix};
+use crate::evolutionary_models::RateMatrix;
 use crate::io::read_sequences;
 use crate::likelihood::ModelSearchCost;
 use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
@@ -31,21 +31,32 @@ const EQUAL_DNA_FREQS: [f64; 4] = [0.25; 4];
 fn compare_pip_subst_rates_template<Q: QMatrix + Default>(chars: &[u8]) {
     let pip_model = PIPModel::<Q>::with_default_substitution(&[0.1, 0.4]).unwrap();
     let subst_model = SubstModel::<Q>::default();
-    for (i, &char) in chars.iter().enumerate() {
-        assert!(pip_model.rate(char, char) < 0.0);
-        assert_relative_eq!(pip_model.q.row(i).sum(), 0.0, epsilon = 1e-10);
+
+    let subst_q = subst_model.q();
+
+    for &char in chars.iter() {
+        let char_index = Q::alphabet().index(&char);
+
+        assert!(pip_model.q[(char_index, char_index)] < 0.0);
+        assert_relative_eq!(pip_model.q.row(char_index).sum(), 0.0, epsilon = 1e-10);
+
         for &other_char in chars {
             if char == other_char {
                 continue;
             }
+
+            let other_char_index = Q::alphabet().index(&other_char);
             assert_relative_eq!(
-                pip_model.rate(char, other_char),
-                subst_model.rate(char, other_char),
+                pip_model.q[(char_index, other_char_index)],
+                subst_q[(char_index, other_char_index)],
                 epsilon = 1e-10
             );
         }
-        assert_relative_eq!(pip_model.rate(char, GAP), pip_model.mu());
-        assert_relative_eq!(pip_model.rate(GAP, char), 0.0);
+        assert_relative_eq!(
+            pip_model.q[(char_index, Q::alphabet().index(&GAP))],
+            pip_model.mu()
+        );
+        assert_relative_eq!(pip_model.q[(Q::alphabet().index(&GAP), char_index)], 0.0);
     }
 }
 
@@ -54,10 +65,7 @@ fn pip_dna_jc69_correct() {
     let pip_jc69 = PIPModel::<JC69>::with_default_substitution(&[0.1, 0.4]).unwrap();
     assert_eq!(pip_jc69.lambda(), 0.1);
     assert_eq!(pip_jc69.mu(), 0.4);
-    assert_eq!(
-        pip_jc69.freqs(),
-        &frequencies!(&[0.25, 0.25, 0.25, 0.25, 0.0])
-    );
+    assert_eq!(pip_jc69.freqs(), &frequencies!(&[0.25, 0.25, 0.25, 0.25]));
     assert!(pip_jc69
         .q
         .diagonal()
@@ -74,11 +82,8 @@ fn pip_dna_k80_correct() {
     let pip_k80 = PIPModel::<K80>::new(&EQUAL_DNA_FREQS, &[lambda, mu, kappa]).unwrap();
     assert_eq!(pip_k80.lambda(), lambda);
     assert_eq!(pip_k80.mu(), mu);
-    assert_eq!(
-        pip_k80.freqs(),
-        &frequencies!(&[0.25, 0.25, 0.25, 0.25, 0.0])
-    );
-    assert_eq!(pip_k80.subst_q.params(), &[kappa]);
+    assert_eq!(pip_k80.freqs(), &frequencies!(&[0.25, 0.25, 0.25, 0.25]));
+    assert_eq!(pip_k80.subst_q.param(0), kappa);
     assert!(pip_k80
         .q
         .diagonal()
@@ -96,8 +101,8 @@ fn pip_dna_hky_correct() {
     let pip_hky = PIPModel::<HKY>::new(freqs, &[lambda, mu, kappa]).unwrap();
     assert_eq!(pip_hky.lambda(), lambda);
     assert_eq!(pip_hky.mu(), mu);
-    assert_eq!(pip_hky.freqs(), &frequencies!(freqs).insert_row(4, 0.0));
-    assert_eq!(pip_hky.subst_q.params(), &[kappa]);
+    assert_eq!(pip_hky.freqs(), &frequencies!(freqs));
+    assert_eq!(pip_hky.subst_q.param(0), kappa);
 }
 
 #[test]
@@ -110,7 +115,15 @@ fn pip_dna_hky_as_k80() {
     assert_eq!(pip_k80.lambda(), pip_hky.lambda());
     assert_eq!(pip_k80.mu(), pip_hky.mu());
     assert_eq!(pip_k80.freqs(), pip_hky.freqs());
-    assert_eq!(pip_k80.subst_q.params(), pip_hky.subst_q.params());
+
+    assert_eq!(
+        PIPModel::<K80>::param_count(),
+        PIPModel::<HKY>::param_count()
+    );
+    for i in 0..K80::param_count() {
+        assert_eq!(pip_k80.subst_q.param(i), pip_hky.subst_q.param(i));
+    }
+
     assert!(pip_hky
         .q
         .diagonal()
@@ -137,19 +150,17 @@ fn pip_protein_subst_rates() {
 
 #[cfg(test)]
 fn pip_normalised_check_template<Q: QMatrix>(pip: PIPModel<Q>, chars: &[u8]) {
-    assert_eq!(pip.lambda(), pip.params()[0]);
-    assert_eq!(pip.mu(), pip.params()[1]);
+    assert_eq!(pip.lambda(), pip.params[0]);
+    assert_eq!(pip.mu(), pip.params[1]);
     let stat_dist = pip.freqs().clone();
     assert_relative_eq!(pip.freqs(), &stat_dist);
-    assert_relative_eq!(pip.q.sum(), 0.0, epsilon = 1e-10);
+
+    let gap_index = Q::alphabet().index(&GAP);
     for &char in chars {
-        let mut sum = 0.0;
-        for &other_char in chars {
-            sum += pip.rate(char, other_char);
-        }
-        assert_relative_eq!(sum, 0.0, epsilon = 1e-14);
-        assert_relative_eq!(pip.rate(char, GAP), pip.params()[1]);
-        assert_relative_eq!(pip.rate(GAP, char), 0.0);
+        let char_index = Q::alphabet().index(&char);
+        assert_relative_eq!(pip.q.row(char_index).sum(), 0.0, epsilon = 1e-14);
+        assert_relative_eq!(pip.q[(char_index, gap_index)], pip.params[1]);
+        assert_relative_eq!(pip.q[(gap_index, char_index)], 0.0);
     }
 }
 
@@ -196,7 +207,7 @@ fn pip_protein_normalised() {
 #[cfg(test)]
 fn pip_infinity_p_template<Q: QMatrix>(model: PIPModel<Q>) {
     let p_inf = model.p(10000.0);
-    assert_eq!(p_inf.shape(), model.q().shape());
+    assert_eq!(p_inf.shape(), model.q.shape());
     for row in p_inf.row_iter() {
         assert_relative_eq!(row.sum(), 1.0, epsilon = 1e-10);
         assert_relative_eq!(row.sum() - row[row.len() - 1], 0.0, epsilon = 1e-10);
@@ -238,10 +249,7 @@ fn pip_dna_tn93_correct() {
     diff = diff.insert_column(4, 0.5).insert_row(4, 0.0);
     let expected_q = tn93.q().clone().insert_column(4, 0.0).insert_row(4, 0.0) + diff;
     assert_relative_eq!(pip_tn93.q, expected_q, epsilon = 1e-10);
-    assert_relative_eq!(
-        pip_tn93.freqs(),
-        &frequencies!(&[0.22, 0.26, 0.33, 0.19, 0.0])
-    );
+    assert_relative_eq!(pip_tn93.freqs(), &frequencies!(&[0.22, 0.26, 0.33, 0.19]));
 }
 
 #[test]
@@ -777,9 +785,9 @@ fn pip_logl_correct_w_diff_info() {
 #[cfg(test)]
 fn avg_rate_template<Q: QMatrix>(model: PIPModel<Q>) {
     let mu = model.mu();
-    let n = model.q().nrows();
+    let n = model.q.nrows();
     let avg_rate = model
-        .q()
+        .q
         .view((0, 0), (n - 1, n - 1))
         .diagonal()
         .component_mul(&model.freqs().view((0, 0), (n - 1, 1)))
@@ -896,21 +904,23 @@ fn dirty_tree_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(model: P
     use crate::likelihood::TreeSearchCost;
 
     let mut c = setup_test_pip_cost::<Q>(model.clone());
-    let logl = TreeSearchCost::cost(&c);
-    assert_eq!(logl, TreeSearchCost::cost(&c));
+    let cost_before = c.clone();
+
+    assert_eq!(TreeSearchCost::cost(&cost_before), TreeSearchCost::cost(&c));
 
     // The likelihood should be the same if we make the tree dirty without changing it
     let mut tree = c.info.tree.clone();
     tree.dirty();
     c.update_tree(tree);
-    assert_eq!(logl, TreeSearchCost::cost(&c));
+    assert_eq!(TreeSearchCost::cost(&cost_before), TreeSearchCost::cost(&c));
 
     // The likelihood should be the same if we rebuild from scratch
-    let model = PIPModel::<Q>::new(model.subst_q.freqs().as_slice(), model.params()).unwrap();
+    let model =
+        PIPModel::<Q>::new(cost_before.freqs().as_slice(), &cost_before.model.params).unwrap();
     let c2 = setup_test_pip_cost(model);
     let logl2 = TreeSearchCost::cost(&c2);
     assert_eq!(logl2, TreeSearchCost::cost(&c2));
-    assert_eq!(logl, logl2);
+    assert_eq!(TreeSearchCost::cost(&cost_before), logl2);
 }
 
 #[test]
@@ -990,7 +1000,7 @@ fn modify_model_params_costs_match_template<Q: QMatrix + QMatrixMaker + Default>
 
     let new_params = &[0.5]
         .into_iter()
-        .chain(model.params()[1..].iter().cloned())
+        .chain(model.params[1..].iter().cloned())
         .collect::<Vec<_>>();
     let new_model = PIPModel::<Q>::new(model.subst_q.freqs().as_slice(), new_params).unwrap();
     let c = setup_test_pip_cost(new_model);
@@ -1014,18 +1024,20 @@ fn modify_model_freqs_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(
     freqs: &[f64],
 ) {
     let mut c = setup_test_pip_cost(model.clone());
-    let logl = c.cost();
+    // Trigger cost calculation to fill caches
+    let _ = c.cost();
+    let initial_cost = c.clone();
 
     // The likelihood should change if we change model frequencies
     c.set_freqs(frequencies!(freqs)).unwrap();
 
     let logl2 = c.cost();
     assert_eq!(logl2, c.cost());
-    assert_ne!(logl, logl2);
+    assert_ne!(initial_cost.cost(), logl2);
 
     // The likelihood should be the same if we rebuild from scratch with the same modification
 
-    let new_model = PIPModel::<Q>::new(freqs, model.params()).unwrap();
+    let new_model = PIPModel::<Q>::new(freqs, &initial_cost.model.params).unwrap();
     let c = setup_test_pip_cost(new_model);
     let new_logl = c.cost();
     assert_eq!(new_logl, c.cost());
@@ -1097,11 +1109,10 @@ fn pip_default_subst_template<Q: QMatrix + Default>() {
     let model = PIPModel::<Q>::with_default_substitution(&[1.5, 1.5]).unwrap();
 
     assert_eq!(
-        &model.freqs().as_slice()[..model.n() - 1],
+        &model.freqs().as_slice()[..Q::n()],
         model.subst_q.freqs().as_slice()
     );
-    assert_eq!(model.params().len(), PIPModel::<Q>::param_count());
-    assert_eq!(model.subst_q.params().len(), Q::param_count());
+    assert_eq!(model.params.len(), PIPModel::<Q>::param_count());
     assert_eq!(PIPModel::<Q>::param_count(), PIP_PARAM_N + Q::param_count());
 }
 
@@ -1234,9 +1245,8 @@ fn pip_default_subst_too_few_params_protein() {
 
 #[cfg(test)]
 fn correct_parameter_number<Q: QMatrix + QMatrixMaker + Default>(model: PIPModel<Q>) {
-    assert_eq!(model.params().len(), PIPModel::<Q>::param_count());
-    assert_eq!(model.subst_q.params().len(), Q::param_count());
-    assert_eq!(model.params().len(), Q::param_count() + PIP_PARAM_N);
+    assert_eq!(model.params.len(), PIPModel::<Q>::param_count());
+    assert_eq!(model.params.len(), Q::param_count() + PIP_PARAM_N);
 }
 
 #[test]

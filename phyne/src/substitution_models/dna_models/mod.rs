@@ -3,9 +3,9 @@ use std::fmt::Display;
 use approx::relative_eq;
 
 use crate::alphabets::{Alphabet, NUCLEOTIDE_INDEX};
-use crate::evolutionary_models::{FreqVector, RateMatrix, FREQUENCY_EPSILON};
+use crate::evolutionary_models::{FreqVector, RateMatrix};
 use crate::likelihood::{ParamRange, PARAM_RANGE_DUMMY, PARAM_RANGE_POSITIVE};
-use crate::substitution_models::{QMatrix, QMatrixMaker};
+use crate::substitution_models::{QMatrix, QMatrixMaker, FREQUENCY_EPSILON};
 use crate::{bail, frequencies, Result};
 
 const DNA_N: usize = 4;
@@ -110,7 +110,7 @@ impl QMatrix for JC69 {
         }
         Ok(())
     }
-    fn n(&self) -> usize {
+    fn n() -> usize {
         DNA_N
     }
     fn alphabet() -> &'static Alphabet {
@@ -205,7 +205,7 @@ impl QMatrix for K80 {
         }
         Ok(())
     }
-    fn n(&self) -> usize {
+    fn n() -> usize {
         DNA_N
     }
     fn alphabet() -> &'static Alphabet {
@@ -321,7 +321,7 @@ impl QMatrix for HKY {
         hky_q(&mut self.q, &self.freqs, self.kappa[0]);
         Ok(())
     }
-    fn n(&self) -> usize {
+    fn n() -> usize {
         DNA_N
     }
     fn alphabet() -> &'static Alphabet {
@@ -448,7 +448,7 @@ impl QMatrix for TN93 {
         tn93_q(&mut self.q, &self.freqs, &self.params);
         Ok(())
     }
-    fn n(&self) -> usize {
+    fn n() -> usize {
         DNA_N
     }
     fn alphabet() -> &'static Alphabet {
@@ -581,7 +581,7 @@ impl QMatrix for GTR {
         gtr_q(&mut self.q, &self.freqs, &self.params);
         Ok(())
     }
-    fn n(&self) -> usize {
+    fn n() -> usize {
         DNA_N
     }
     fn alphabet() -> &'static Alphabet {
