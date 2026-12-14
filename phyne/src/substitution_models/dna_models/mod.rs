@@ -559,6 +559,7 @@ impl QMatrixMaker for GTR {
                 params.len()
             );
         }
+        validate_dna_rates(params)?;
 
         let mut q = RateMatrix::zeros(DNA_N, DNA_N);
         gtr_q(&mut q, &freqs, params);
@@ -584,6 +585,7 @@ impl QMatrix for GTR {
         &self.params
     }
     fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
+        validate_dna_rates(&[value])?;
         self.params[param] = value;
         gtr_q(&mut self.q, &self.freqs, &self.params);
         Ok(())
