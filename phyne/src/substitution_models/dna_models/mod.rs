@@ -291,6 +291,7 @@ impl QMatrixMaker for HKY {
                 params.len()
             );
         } else {
+            validate_dna_rates(params)?;
             params[0]
         };
 
@@ -318,6 +319,7 @@ impl QMatrix for HKY {
         &self.kappa
     }
     fn set_param(&mut self, _: usize, value: f64) -> Result<()> {
+        validate_dna_rates(&[value])?;
         self.kappa[0] = value;
         hky_q(&mut self.q, &self.freqs, self.kappa[0]);
         Ok(())
