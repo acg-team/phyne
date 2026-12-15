@@ -86,8 +86,18 @@ pub enum SubstitutionModelError {
         expected: usize,
         actual: usize,
     },
+
     #[error("{name}: one or more rates provided are negative")]
     NegativeRate { name: String },
+
+    #[error("{name}: one or more rates provided are zero")]
+    ZeroRate { name: String },
+
+    #[error("{name}: one or more rates provided are NaN")]
+    NonNumericRate { name: String },
+
+    #[error("{name}: one or more rates provided are infinite")]
+    InfiniteRate { name: String },
 }
 
 #[derive(Error, Debug)]

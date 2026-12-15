@@ -43,6 +43,15 @@ fn validate_dna_rates(rates: &[f64]) -> Result<()> {
     if rates.iter().any(|x| *x < 0.0) {
         bail!(SubstitutionModel, NegativeRate, "DNA");
     }
+    if rates.contains(&0.0) {
+        bail!(SubstitutionModel, ZeroRate, "DNA");
+    }
+    if rates.contains(&f64::NAN) {
+        bail!(SubstitutionModel, NonNumericRate, "DNA");
+    }
+    if rates.contains(&f64::INFINITY) {
+        bail!(SubstitutionModel, InfiniteRate, "DNA");
+    }
     Ok(())
 }
 
