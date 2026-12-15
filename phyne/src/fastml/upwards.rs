@@ -23,7 +23,6 @@ pub(super) fn upward(
     let k = observations[root].nrows();
     let sites = observations[root].ncols();
 
-    // stores entries for entire tree if memory requirement is too high, could adapt to only store currently processed nodes.
     // subtree_scores[idx] contains scores of the subtree rooted at node idx, for each state and site.
     let mut subtree_scores = observations;
     for values in &mut subtree_scores {
@@ -31,11 +30,11 @@ pub(super) fn upward(
     }
 
     // conditioned_scores[idx] contains scores of the subtree rooted at node idx, for each state and site, conditioned on the parent state.
+    // choices contains the character pick for the joint implementation
     let mut conditioned_scores = vec![DMatrix::zeros(0, 0); tree.len()];
     let mut choices =
         (mode == ReconstructionMode::Joint).then(|| vec![DMatrix::zeros(k, sites); tree.len()]);
 
-    // Each node processes its whole sequence in both modes.
     for node in tree.postorder() {
         let idx = usize::from(node);
         for child in tree.children(node) {
@@ -46,27 +45,29 @@ pub(super) fn upward(
         }
         let p = &transitions[idx];
         conditioned_scores[idx] = DMatrix::from_element(k, sites, f64::NEG_INFINITY);
+
         for site in 0..sites {
+            // If there is a gap, Log(1): this subtree contributes no character evidence
+            // to the parent at this site.
             if gaps.is_some_and(|g| g[idx][site]) {
-                // If there is a gap, Log(1): this subtree contributes no character evidence
-                // to the parent at this site.
                 conditioned_scores[idx].column_mut(site).fill(0.0);
                 continue;
             }
+
             for parent in 0..k {
                 let scores =
                     (0..k).map(|state| p[(parent, state)] + subtree_scores[idx][(state, site)]);
-                // Even joint mode sums uncertain leaf states: only ancestral
-                // states are maximized. This preserves ambiguity handling.
-                if mode == ReconstructionMode::Marginal || matches!(node, Leaf(_)) {
-                    conditioned_scores[idx][(parent, site)] = log_sum_exp(scores);
-                } else {
+                if mode == ReconstructionMode::Joint && !matches!(node, Leaf(_)) {
+                    // for internal nodes, best values are selected
                     for (state, score) in scores.enumerate() {
                         if score > conditioned_scores[idx][(parent, site)] {
                             conditioned_scores[idx][(parent, site)] = score;
                             choices.as_mut().expect("Joint choices")[idx][(parent, site)] = state;
                         }
                     }
+                } else {
+                    // for marginal or leaves in joint
+                    conditioned_scores[idx][(parent, site)] = log_sum_exp(scores);
                 }
             }
         }
@@ -88,7 +89,7 @@ pub(super) fn upward(
 pub(crate) fn log_sum_exp(values: impl Iterator<Item = f64> + Clone) -> f64 {
     let maximum = values.clone().fold(f64::NEG_INFINITY, f64::max);
 
-    // prevents computint neg infinity minus neg infinity (would produce nan instead of neg infinity)
+    // prevents computing neg infinity minus neg infinity (would produce nan instead of neg infinity)
     if maximum == f64::NEG_INFINITY {
         return maximum;
     }

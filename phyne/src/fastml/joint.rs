@@ -1,5 +1,3 @@
-//! Joint reconstruction: maximize ancestral assignments and trace choices back.
-
 use crate::alignment::Alignment;
 use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
@@ -20,7 +18,19 @@ pub(super) fn infer<A: Alignment>(
     let n_char = prior.len();
     let n_sites = observations[root].ncols();
 
-    //upward pass
+    let mut ideal_chars = vec![vec![0usize; n_sites]; tree.len()];
+    let mut total_score = 0.0;
+
+    // assign leaf states, if ambiguous will use first state.
+    // TODO: figure out if this makes sense
+    for idx in tree.internals().len()..observations.len() {
+        ideal_chars[idx] = observations[idx]
+            .column_iter()
+            .map(|column| column.imax())
+            .collect();
+    }
+
+    //upward pass, only root scores and characters are stored for the joint implementation
     let upward = upward(
         tree,
         observations,
@@ -30,15 +40,13 @@ pub(super) fn infer<A: Alignment>(
     );
     let choices = upward.choices.as_ref().expect("Joint pass stores choices");
 
-    // Select the root state at each site from the completed upward scores.
-    let mut ideal_chars = vec![vec![0usize; n_sites]; tree.len()];
-    let mut total_score = 0.0;
     for node_idx in tree.preorder() {
         let idx = usize::from(node_idx);
         let parent = tree.parent(node_idx).map(usize::from);
 
         for site in 0..n_sites {
-            let is_gap = |node: usize| gaps.is_some_and(|g| g[node][site]); // An absent character has no letter to reconstruct.
+            // An absent character has no letter to reconstruct.
+            let is_gap = |node: usize| gaps.is_some_and(|g| g[node][site]);
             if is_gap(idx) {
                 continue;
             }

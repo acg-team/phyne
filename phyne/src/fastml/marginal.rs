@@ -1,4 +1,3 @@
-//! Marginal reconstruction: upward sums, outside messages, and posteriors.
 use nalgebra::DMatrix;
 
 use super::{log_sum_exp, upward, ReconstructionMode, Upward};
@@ -6,15 +5,12 @@ use crate::alignment::Alignment;
 use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
 
-/// Conditional state probabilities using observations from the entire tree.
 #[derive(Debug)]
 pub struct MarginalReconstruction {
     /// Indexed by node index, then `(state, site)`. Each column sums to one.
-    /// For letters these are conditional on the substitution model; inferred
-    /// indel masks do not change or renormalize these letter probabilities.
+    /// For letters these are conditional on the substitution model
     pub probabilities: Vec<ProbabilityMatrix>,
     /// Log likelihood of the observations, summing over states at every node.
-    /// This is NOT the joint assignment score returned by `calc_joint`.
     pub log_likelihood: f64,
 }
 
@@ -47,7 +43,7 @@ pub(super) fn infer<A: Alignment>(
 
     let mut outside = vec![DMatrix::from_element(k, sites, f64::NEG_INFINITY); tree.len()];
 
-    // The tree root starts a component wherever it is present.
+    // The tree root starts a component wherever a state is present.
     for site in 0..sites {
         if !is_gap(root, site) {
             outside[root].column_mut(site).copy_from_slice(&log_prior);
@@ -96,7 +92,7 @@ pub(super) fn infer<A: Alignment>(
         let idx = usize::from(node_idx);
         let parent = tree.parent(node_idx).map(usize::from);
 
-        // Combine evidence from both directions.
+        // Combine evidence from parent, sibling and itself
         subtree_scores[idx] += &outside[idx];
 
         for site in 0..sites {
@@ -106,7 +102,6 @@ pub(super) fn infer<A: Alignment>(
                 continue;
             }
 
-            // Inside + outside includes exactly this component's evidence.
             let normalizer = log_sum_exp(subtree_scores[idx].column(site).iter().copied());
 
             let starts_component = match parent {

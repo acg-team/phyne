@@ -1,4 +1,3 @@
-//! Simple indel coding plus independent binary CTMC posterior reconstruction.
 use std::collections::BTreeSet;
 
 use nalgebra::DMatrix;
@@ -51,15 +50,18 @@ impl IndelModel {
     fn transition(self, time: f64) -> ProbabilityMatrix {
         let pi = self.prior();
         // expm1 retains precision on very short branches.
-        let change = -(-(self.gain + self.loss) * time).exp_m1();
+        let exponent = -(self.gain + self.loss) * time;
+        let change = -exponent.exp_m1();
+        // Avoid subtracting nearly one on long branches with unequal rates.
+        let decay = exponent.exp();
         DMatrix::from_row_slice(
             2,
             2,
             &[
-                1.0 - pi[1] * change,
+                pi[0] + pi[1] * decay,
                 pi[1] * change,
                 pi[0] * change,
-                1.0 - pi[0] * change,
+                pi[1] + pi[0] * decay,
             ],
         )
     }

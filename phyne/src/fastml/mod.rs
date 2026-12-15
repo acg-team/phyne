@@ -14,7 +14,7 @@ use crate::evolutionary_models::{EvoModel, ProbabilityMatrix};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::{QMatrix, SubstModel};
 use crate::tree::Tree;
-use crate::{aligned_seq, record, Result};
+use crate::{aligned_seq, record};
 
 mod joint;
 mod marginal;
@@ -25,10 +25,10 @@ pub use indels::{GapEvent, IndelModel, IndelReconstruction};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ReconstructionMode {
-    /// Most probable assignment to all internal nodes together.
+    // Most probable assignment to all internal nodes together.
     #[default]
     Joint,
-    /// Most probable state independently at each node, using full-tree posteriors.
+    // Most probable state independently at each node, using full-tree posteriors.
     Marginal,
 }
 
@@ -87,6 +87,7 @@ fn selected_states<Q: QMatrix, AA: AncestralAlignment>(
             )
             .0
         }
+        // marginal probabilities still need to get evaluated to pick the best state each in order to build AA
         ReconstructionMode::Marginal => marginal::infer(
             phylo,
             model.freqs().as_slice(),
@@ -125,6 +126,7 @@ fn gap_mask<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>) -> Vec<Vec<bool>> {
     gaps
 }
 
+// Even thought he character states include the leaves, they are not used here, may be good, may be bad, definitely is confusing
 fn build_alignment<AA: AncestralAlignment>(
     phylo: PhyloInfo<AA>,
     states: Vec<Vec<usize>>,
@@ -169,7 +171,7 @@ fn precompute_log_transitions<Q: QMatrix>(
     transitions
 }
 
-fn observations<A: Alignment>(phylo: &PhyloInfo<A>) -> Vec<ProbabilityMatrix> {
+fn observations<A: Alignment>(phylo: &PhyloInfo<A>) -> Vec<DMatrix<f64>> {
     let k = phylo.msa.alphabet().len();
     let mut observations = vec![DMatrix::from_element(k, phylo.msa.len(), 1.0); phylo.tree.len()];
     for leaf in phylo.tree.leaves() {
@@ -186,6 +188,7 @@ fn observations<A: Alignment>(phylo: &PhyloInfo<A>) -> Vec<ProbabilityMatrix> {
     observations
 }
 
+// only considers the gaps from the AA.
 impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA> for FastML<Q> {
     fn reconstruct_ancestral_seqs_unchecked(&self, phylo: PhyloInfo<AA>) -> PhyloInfo<AA> {
         let gaps = gap_mask(&phylo);
@@ -196,7 +199,7 @@ impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA>
 
 // will still apply gaps if they exist in the AncestralALignment, but not consider them during inference.
 // Instead it treats gaps in leaves as missing characters and then applies the mask afterwards.
-// This does not respect the homology assumption and should only be used for model comparision
+// This does not respect the homology assumption and should only be used for model comparison
 impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA>
     for FastMLNoIndelsDuringInference<Q>
 {
