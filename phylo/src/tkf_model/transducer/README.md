@@ -120,8 +120,9 @@ which is what makes them foldable into re-estimation (§6).
 - ALIFRITZ `mult_align.cc:indlik`: for every edge add the **joint** pairwise
   HMM score, then subtract `logprob_of_seqlen(parent_len)` **once per child
   edge** — but **only if the parent is not the root** (`if(!tree->isRoot())`).
-  So the root's equilibrium length is *not* cancelled; only non-root internal
-  parents are divided (by the **marginal** length prior).
+  ALIFRITZ roots every tree at a leaf (`told = told->reroot()`, choosing a
+  random leaf), so the root has exactly one child and its equilibrium length is
+  included once; non-root internal parents are cancelled per child edge.
 - BAli-Phy `PhyloAlignment.hs`: `alignment_pr = ∏_edges branch_pr /
   (∏_{internal nodes} lengthp(len))^2` — divides each internal node's length
   prior once per incident branch (`^2` for a binary tree), cancelling the root
@@ -147,9 +148,11 @@ adds `r` on the diagonal (`r + (1-r)Q`), leaving the START row unchanged.
 child alignments for fixed parent length `L` gives exactly
 `logprob_of_seqlen(L)`. ALIFRITZ subtracts `logprob_of_seqlen(parent)` for
 each edge whose parent is not the root, and does not subtract it at the root.
-Our assembly adds a root prior once and subtracts the parent prior on every
-edge; for one root edge these agree, while for a binary root the source code as
-written retains an extra root length factor per root child edge.
+Because ALIFRITZ always roots at a leaf (degree 1), the root appears exactly
+once in its likelihood; our assembly adds the root prior once and subtracts the
+parent prior on every edge, which is algebraically identical for a leaf root.
+(Only if the same ALIFRITZ code were run with a multi-child internal root would
+it retain an extra root length factor per root child edge.)
 
 `FragmentAwarePrior` (used by `MyTKFTransducer`, not by `Tkf92Alifritz`) uses
 maximal present-column runs in a node's mapping, whereas the integrated TKF92
