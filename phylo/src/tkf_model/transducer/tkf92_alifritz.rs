@@ -256,6 +256,88 @@ mod private_tests {
         assert_eq!(n_rows, 10);
     }
 
+    /// Full-tree indel log-likelihood from ALIFRITZ's `mult_alignment::indlik`.
+    ///
+    /// The oracle tree is rooted at an internal binary node. ALIFRITZ subtracts
+    /// the parent's marginal length prior for non-root parents but not for the
+    /// root, so its likelihood includes the root prior once per root edge. Our
+    /// assembly includes the root prior once, hence
+    /// `our_logl + root_prior == alifritz_indlik` for a binary root.
+    #[test]
+    fn tree_logl_matches_compiled_alifritz_indlik_golden_values() {
+        use crate::alignment::{AncestralAlignment, Sequences, MASA};
+        use crate::phylo_info::PhyloInfo;
+        use crate::transducer::TransducerIndelCostBuilder;
+        use crate::{record_wo_desc as record, tree};
+
+        let csv = include_str!("../../../data/transducer/alifritz/indlik_golden.csv");
+        let mut checked = 0usize;
+        for line in csv.lines().skip(1).filter(|line| !line.trim().is_empty()) {
+            let fields: Vec<&str> = line.split(',').collect();
+            assert_eq!(fields.len(), 5);
+            let dataset = fields[0];
+            let lambda: f64 = fields[1].parse().unwrap();
+            let mu: f64 = fields[2].parse().unwrap();
+            let r: f64 = fields[3].parse().unwrap();
+            let expected_alifritz: f64 = fields[4].parse().unwrap();
+
+            let (tree, seqs) = match dataset {
+                "cherry2" => (
+                    tree!("(A:0.3,B:0.7)R;"),
+                    Sequences::new_unchecked(vec![
+                        record!("R", b"AAAA--"),
+                        record!("A", b"AA--A-"),
+                        record!("B", b"A-A--A"),
+                    ]),
+                ),
+                "cherry3" => (
+                    tree!("(A:0.3,(B:0.7,C:1.1)I:0.5)R;"),
+                    Sequences::new_unchecked(vec![
+                        record!("R", b"AAA--A--"),
+                        record!("I", b"A-AA--A-"),
+                        record!("A", b"AA-A---A"),
+                        record!("B", b"A---AA--"),
+                        record!("C", b"A---A-AA"),
+                    ]),
+                ),
+                "branched4" => (
+                    tree!("(A:0.25,(B:0.6,(C:0.4,D:1.2)I2:0.8)I1:0.3)R;"),
+                    Sequences::new_unchecked(vec![
+                        record!("R", b"A--A-A-A--"),
+                        record!("I1", b"AAA--A--A-"),
+                        record!("I2", b"AA--A--A-A"),
+                        record!("A", b"AAA---A--A"),
+                        record!("B", b"AA--AAA---"),
+                        record!("C", b"AA--A-A-A-"),
+                        record!("D", b"AA-----AAA"),
+                    ]),
+                ),
+                "branched4_params2" => (
+                    tree!("(A:0.4,(B:0.2,(C:1.1,D:0.7)I2:0.9)I1:0.5)R;"),
+                    Sequences::new_unchecked(vec![
+                        record!("R", b"A--A-A-A-"),
+                        record!("I1", b"A-A-A--AA"),
+                        record!("I2", b"AAA--A--A"),
+                        record!("A", b"AA-A-A--A"),
+                        record!("B", b"AAAA-A---"),
+                        record!("C", b"AA--AA-A-"),
+                        record!("D", b"AA----AAA"),
+                    ]),
+                ),
+                other => panic!("unknown ALIFRITZ indlik golden dataset: {other}"),
+            };
+            let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+            let phylo = PhyloInfo { msa, tree };
+            let model = Tkf92Alifritz::new(&[lambda, mu, r]);
+            let root_mapping = phylo.msa.ancestral_map(&phylo.tree.root);
+            let root_prior = model.root_ln_prior(root_mapping);
+            let logl = TransducerIndelCostBuilder::new(model, phylo).build().logl();
+            assert_relative_eq!(logl + root_prior, expected_alifritz, epsilon = 1e-10);
+            checked += 1;
+        }
+        assert_eq!(checked, 4);
+    }
+
     #[test]
     fn machine_has_three_emitting_states() {
         let model = Tkf92Alifritz::default();

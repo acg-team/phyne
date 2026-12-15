@@ -42,3 +42,30 @@ marginal `logprob_of_seqlen` values for lengths 0..=4.
 
 `tkf92_alifritz.rs` checks our Rust `AlifritzMachine` and `SeqLenPrior` against
 these compiled-ALIFRITZ values.
+
+Full-tree indel likelihood (`indlik_golden.csv`)
+------------------------------------------------
+A second small C++ driver was compiled against ALIFRITZ to exercise
+`mult_alignment::indlik` (which is private, so the driver used
+`#define private public` around `mult_align.hh`) on fixed trees and MSAs. The
+compile command was:
+
+    g++ -std=c++11 -O2 -w -I. \
+        alifritz_tree_oracle.cc mult_align.cc indel.cc seqcode.cc \
+        random.cc data.cc substmod.cc treespec.cc profalign.cc parser.cc \
+        eingabe.cc util.c -o alifritz_tree_oracle
+
+The driver read a simple per-case format:
+
+    n_nodes n_cols lambda mu r
+    node_0_bits
+    ...
+    parent child branch_length   # repeated for every edge
+
+It constructed `baum` nodes with `pro` lengths and `neighbor.ausrichter`
+mappings built from the MSA columns (including ALIFRITZ's "last seen residue
+index" gap convention expected by `iter_zust`), then called `indlik` on the
+root. `indlik_golden.csv` stores the resulting values for four binary rooted
+trees/MSAs. Because ALIFRITZ subtracts the parent length prior for non-root
+parents only, its `indlik` contains the root prior once per root child edge;
+for the binary roots in the test, `our_logl + root_prior == alifritz_indlik`.
