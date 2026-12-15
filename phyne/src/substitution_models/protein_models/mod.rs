@@ -263,22 +263,15 @@ mod tests {
     #[case::four_parameters(&[0.1; 4])]
     #[case::ten_parameters(&[1.1; 10])]
     fn wag_too_many_params(#[case] params: &[f64]) {
-        let model = WAG::create(&[1.0 / 20.0; 20], params);
-        match model {
-            Err(Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
+        let error = WAG::create(&[1.0 / 20.0; 20], params).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
                 name,
                 actual,
                 expected,
-            })) => {
-                assert_eq!(name, "WAG");
-                assert_eq!(actual, params.len());
-                assert_eq!(expected, 0);
-            }
-            _ => panic!(
-                "Expected ParameterCount error for WAG with actual = {} and expected = 0",
-                params.len()
-            ),
-        }
+            }) if name == "WAG" && actual == params.len() && expected == 0
+        );
     }
 
     #[test]
@@ -294,22 +287,15 @@ mod tests {
     #[case::four_parameters(&[0.1; 4])]
     #[case::ten_parameters(&[1.1; 10])]
     fn hivb_too_many_params(#[case] params: &[f64]) {
-        let model = HIVB::create(&[1.0 / 20.0; 20], params);
-        match model {
-            Err(Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
+        let error = HIVB::create(&[1.0 / 20.0; 20], params).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
                 name,
                 actual,
                 expected,
-            })) => {
-                assert_eq!(name, "HIVB");
-                assert_eq!(actual, params.len());
-                assert_eq!(expected, 0);
-            }
-            _ => panic!(
-                "Expected ParameterCount error for HIVB with actual = {} and expected = 0",
-                params.len()
-            ),
-        }
+            }) if name == "HIVB" && actual == params.len() && expected == 0
+        );
     }
 
     #[test]
@@ -325,21 +311,14 @@ mod tests {
     #[case::four_parameters(&[0.1; 4])]
     #[case::ten_parameters(&[1.1; 10])]
     fn blosum_too_many_params(#[case] params: &[f64]) {
-        let model = BLOSUM::create(&[1.0 / 20.0; 20], params);
-        match model {
-            Err(Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
+        let error = BLOSUM::create(&[1.0 / 20.0; 20], params).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
                 name,
                 actual,
                 expected,
-            })) => {
-                assert_eq!(name, "BLOSUM");
-                assert_eq!(actual, params.len());
-                assert_eq!(expected, 0);
-            }
-            _ => panic!(
-                "Expected ParameterCount error for BLOSUM with actual = {} and expected = 0",
-                params.len()
-            ),
-        }
+            }) if name == "BLOSUM" && actual == params.len() && expected == 0
+        );
     }
 }
