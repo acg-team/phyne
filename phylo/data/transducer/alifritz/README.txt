@@ -65,7 +65,13 @@ The driver read a simple per-case format:
 It constructed `baum` nodes with `pro` lengths and `neighbor.ausrichter`
 mappings built from the MSA columns (including ALIFRITZ's "last seen residue
 index" gap convention expected by `iter_zust`), then called `indlik` on the
-root. `indlik_golden.csv` stores the resulting values for four binary rooted
-trees/MSAs. Because ALIFRITZ subtracts the parent length prior for non-root
-parents only, its `indlik` contains the root prior once per root child edge;
-for the binary roots in the test, `our_logl + root_prior == alifritz_indlik`.
+root. `indlik_golden.csv` stores the resulting values for four small binary
+rooted trees/MSAs and two longer MASA alignments from this repository:
+
+    data/tkf/fixed_fragments/masa_dna.fasta + tree.newick   (7 nodes, 376 columns)
+    data/tkf/reestimate/masa.fasta + tree.newick            (381 nodes, 252 columns)
+
+Because ALIFRITZ subtracts the parent length prior for non-root parents only,
+its `indlik` contains the root prior once per root child edge; for the binary
+roots in the test, `our_logl + root_prior == alifritz_indlik` (or
+`(root_children - 1) * root_prior` in general).

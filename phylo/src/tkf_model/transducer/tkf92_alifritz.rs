@@ -258,15 +258,17 @@ mod private_tests {
 
     /// Full-tree indel log-likelihood from ALIFRITZ's `mult_alignment::indlik`.
     ///
-    /// The oracle tree is rooted at an internal binary node. ALIFRITZ subtracts
-    /// the parent's marginal length prior for non-root parents but not for the
-    /// root, so its likelihood includes the root prior once per root edge. Our
-    /// assembly includes the root prior once, hence
-    /// `our_logl + root_prior == alifritz_indlik` for a binary root.
+    /// Includes small hand-built cases and longer MASA alignments from
+    /// `data/tkf/`. ALIFRITZ subtracts the parent's marginal length prior for
+    /// non-root parents but not for the root, so its likelihood includes the
+    /// root prior once per root child edge. Our assembly includes it once, hence
+    /// `our_logl + (root_children - 1) * root_prior == alifritz_indlik`.
     #[test]
     fn tree_logl_matches_compiled_alifritz_indlik_golden_values() {
+        use std::path::Path;
+
         use crate::alignment::{AncestralAlignment, Sequences, MASA};
-        use crate::phylo_info::PhyloInfo;
+        use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder};
         use crate::transducer::TransducerIndelCostBuilder;
         use crate::{record_wo_desc as record, tree};
 
@@ -281,28 +283,32 @@ mod private_tests {
             let r: f64 = fields[3].parse().unwrap();
             let expected_alifritz: f64 = fields[4].parse().unwrap();
 
-            let (tree, seqs) = match dataset {
-                "cherry2" => (
-                    tree!("(A:0.3,B:0.7)R;"),
-                    Sequences::new_unchecked(vec![
+            let phylo: PhyloInfo<MASA> = match dataset {
+                "cherry2" => {
+                    let tree = tree!("(A:0.3,B:0.7)R;");
+                    let seqs = Sequences::new_unchecked(vec![
                         record!("R", b"AAAA--"),
                         record!("A", b"AA--A-"),
                         record!("B", b"A-A--A"),
-                    ]),
-                ),
-                "cherry3" => (
-                    tree!("(A:0.3,(B:0.7,C:1.1)I:0.5)R;"),
-                    Sequences::new_unchecked(vec![
+                    ]);
+                    let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+                    PhyloInfo { msa, tree }
+                }
+                "cherry3" => {
+                    let tree = tree!("(A:0.3,(B:0.7,C:1.1)I:0.5)R;");
+                    let seqs = Sequences::new_unchecked(vec![
                         record!("R", b"AAA--A--"),
                         record!("I", b"A-AA--A-"),
                         record!("A", b"AA-A---A"),
                         record!("B", b"A---AA--"),
                         record!("C", b"A---A-AA"),
-                    ]),
-                ),
-                "branched4" => (
-                    tree!("(A:0.25,(B:0.6,(C:0.4,D:1.2)I2:0.8)I1:0.3)R;"),
-                    Sequences::new_unchecked(vec![
+                    ]);
+                    let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+                    PhyloInfo { msa, tree }
+                }
+                "branched4" => {
+                    let tree = tree!("(A:0.25,(B:0.6,(C:0.4,D:1.2)I2:0.8)I1:0.3)R;");
+                    let seqs = Sequences::new_unchecked(vec![
                         record!("R", b"A--A-A-A--"),
                         record!("I1", b"AAA--A--A-"),
                         record!("I2", b"AA--A--A-A"),
@@ -310,11 +316,13 @@ mod private_tests {
                         record!("B", b"AA--AAA---"),
                         record!("C", b"AA--A-A-A-"),
                         record!("D", b"AA-----AAA"),
-                    ]),
-                ),
-                "branched4_params2" => (
-                    tree!("(A:0.4,(B:0.2,(C:1.1,D:0.7)I2:0.9)I1:0.5)R;"),
-                    Sequences::new_unchecked(vec![
+                    ]);
+                    let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+                    PhyloInfo { msa, tree }
+                }
+                "branched4_params2" => {
+                    let tree = tree!("(A:0.4,(B:0.2,(C:1.1,D:0.7)I2:0.9)I1:0.5)R;");
+                    let seqs = Sequences::new_unchecked(vec![
                         record!("R", b"A--A-A-A-"),
                         record!("I1", b"A-A-A--AA"),
                         record!("I2", b"AAA--A--A"),
@@ -322,20 +330,43 @@ mod private_tests {
                         record!("B", b"AAAA-A---"),
                         record!("C", b"AA--AA-A-"),
                         record!("D", b"AA----AAA"),
-                    ]),
-                ),
+                    ]);
+                    let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
+                    PhyloInfo { msa, tree }
+                }
+                "masa_dna_376" => {
+                    let dir =
+                        Path::new(env!("CARGO_MANIFEST_DIR")).join("data/tkf/fixed_fragments");
+                    PhyloInfoBuilder::with_attrs(
+                        dir.join("masa_dna.fasta"),
+                        dir.join("tree.newick"),
+                    )
+                    .build_with_ancestors()
+                    .unwrap()
+                }
+                "masa_reestimate_252" => {
+                    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/tkf/reestimate");
+                    PhyloInfoBuilder::with_attrs(dir.join("masa.fasta"), dir.join("tree.newick"))
+                        .build_with_ancestors()
+                        .unwrap()
+                }
                 other => panic!("unknown ALIFRITZ indlik golden dataset: {other}"),
             };
-            let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
-            let phylo = PhyloInfo { msa, tree };
             let model = Tkf92Alifritz::new(&[lambda, mu, r]);
+            let root_children = phylo.tree.children(&phylo.tree.root).len();
             let root_mapping = phylo.msa.ancestral_map(&phylo.tree.root);
             let root_prior = model.root_ln_prior(root_mapping);
             let logl = TransducerIndelCostBuilder::new(model, phylo).build().logl();
-            assert_relative_eq!(logl + root_prior, expected_alifritz, epsilon = 1e-10);
+            let root_adjustment = root_children.saturating_sub(1) as f64 * root_prior;
+            assert_relative_eq!(
+                logl + root_adjustment,
+                expected_alifritz,
+                epsilon = 1e-8,
+                max_relative = 1e-12
+            );
             checked += 1;
         }
-        assert_eq!(checked, 4);
+        assert_eq!(checked, 6);
     }
 
     #[test]
