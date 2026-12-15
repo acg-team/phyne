@@ -845,12 +845,11 @@ mod tests {
     #[case::too_many(&[0.2; 5])]
     #[case::too_few(&[])]
     fn k80_create_with_wrong_param_count(#[case] params: &[f64]) {
-        let model = K80::create(&EQUAL_FREQS, params);
+        let error = K80::create(&EQUAL_FREQS, params).unwrap_err();
         assert_matches!(
-            model,
-            Err(Error::SubstitutionModel(
-                SubstitutionModelError::ParameterCount { .. }
-            ))
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount { name, expected, actual })
+                if name == "K80" && expected == K80::param_count() && actual == params.len()
         );
     }
 
