@@ -43,16 +43,16 @@ A branch is a conditionally-normalised pair HMM over a small state set:
 
 Two TKF92 [`PairMachine`] strategies live here:
 
-- `MyTKFTransducer` = `ComposedTransducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior, Tkf92Params>`
+- `MyTKFTransducer` = `ComposedTransducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>`
   (`tkf92.rs`): direct per-site machine. Fragment factor `r`
   only on Insert; immortal-link factor `ln i1` per edge added to all starts;
   `eta` correction on `D→I`. Tuned so the per-edge product reproduces the
   integrated/whole-tree model (with a fragment-aware root prior and **no**
   per-edge normaliser).
-- `Tkf92Alifritz<_, _>` (`tkf92_alifritz.rs`): built the way BAli-Phy builds
-  its TKF transducer — a 7-state conditional transducer with silent states,
-  `fragmentize(r)` then `remove_silent`. This machine re-charges the parent's
-  fragment factors, so it needs the per-edge normaliser (§4).
+- `Tkf92Alifritz` (`tkf92_alifritz.rs`): ALIFRITZ's joint TKF92 pair HMM
+  (`indel.cc::fillP`) — base TKF1 weights including the parent's `λ/μ` and
+  `1-λ/μ` factors, followed by TKF92 fragmentization. It is composed with
+  `SeqLenPrior` as both root prior and edge parent normaliser (§4).
 
 ## 3. Likelihood assembly
 
@@ -73,12 +73,9 @@ the root's current mapping, so neither is cached.
 ### Conditional normalisation
 
 A per-edge score is only a probability if it is conditioned on the parent.
-The parent prior (the edge normaliser) removes the parent's fragment-length
-factors that a machine built with joint/equilibrium factors re-charges:
+The two TKF92 presets use the two normalisation conventions:
 
-- **FragmentAware** normaliser: `Σ_f [ln(1−r) + (L_f−1)·ln r]`, i.e.
-  `∏(1−r) r^{L_f−1}` over the parent's fragments.
-- **SeqLen** normaliser: ALIFRITZ's marginal `logprob_of_seqlen`:
+- **SeqLen** (`Tkf92Alifritz`): ALIFRITZ's marginal `logprob_of_seqlen`:
 
 ```
 logprob_of_seqlen(L) =
@@ -86,9 +83,16 @@ logprob_of_seqlen(L) =
     L ≥ 1 :  ln(1−q) + ln q + ln(1−r) + (L−1)·ln(q(1−r) + r)      (q = λ/µ)
 ```
 
-The true conditional normaliser `Z(parent) = Σ_child W(parent→child)` equals
-`∏(1−r)r^{L−1}` (verified numerically), so dividing each edge by it yields a
-proper `P(child|parent)`.
+  The ALIFRITZ joint pair machine's total weight over all child alignments for
+  fixed parent length `L` equals `logprob_of_seqlen(L)` (verified numerically in
+  `machine_marginal_matches_seq_len_prior`), so `SeqLenPrior` is both the root
+  prior and the parent normaliser.
+- **FragmentAware** (`MyTKFTransducer`): `Σ_f [ln(1−r) + (L_f−1)·ln r]`, i.e.
+  `∏(1−r) r^{L_f−1}` over the parent's fragments. The corresponding
+  fragment-aware normaliser is `FragmentLengthPrior` for custom compositions;
+  `MyTKFTransducer` uses `FragmentAwarePrior` as root prior and `ZeroPrior` as
+  edge normaliser because its per-site machine is already tuned for that
+  factorisation.
 
 ### Root priors
 
@@ -96,13 +100,14 @@ proper `P(child|parent)`.
   root fragmentation; empty root `1−q`.
 - **SeqLen**: the marginal `logprob_of_seqlen(L)` (all fragmentations summed).
 
-Both are selected by the prior values passed to `Tkf92Alifritz::with_priors`
-(`MyTKFTransducer::new` for the plain preset). The
-presets are aliases of the generic
+`Tkf92Alifritz` uses `SeqLenPrior` for both root and parent; `MyTKFTransducer`
+uses `FragmentAwarePrior` as root and `ZeroPrior` as parent. The presets are
+aliases of the generic
 [`ComposedTransducer`](crate::transducer::ComposedTransducer), which owns the
-parameters and hands them to the strategies on every call:
-`FragmentAwarePrior` / `FragmentLengthPrior` (fragment-aware) or `SeqLenPrior`
-(marginal). They are log-linear in `L` and `F` (#fragments):
+parameters and hands them to the strategies on every call. Other root/parent
+prior pairs (`FragmentAwarePrior`, `FragmentLengthPrior`, `SeqLenPrior`,
+`ZeroPrior`) can still be composed explicitly. The fragment-aware and
+marginal-length priors are log-linear in `L` and `F` (#fragments):
 
 ```
 potential(L, F) = α·L + β·F + γ          (+ an empty-sequence special case)
@@ -124,6 +129,33 @@ which is what makes them foldable into re-estimation (§6).
 
 Our assembly uses the user-preferred convention: divide the parent on **every**
 edge (using the selected normaliser) and add the root prior **explicitly**.
+
+### Comparison with ALIFRITZ's TKF92 implementation
+
+We checked the edge machine and priors against the ALIFRITZ 1.0 source
+(`indel.cc::fillP`, `mult_align.cc::indlik`) and the BAli-Phy source.
+
+**Edge machine.** `AlifritzMachine` reproduces ALIFRITZ's `fillP`
+entry-for-entry (verified in `machine_matches_alifritz_fill_p`), using the state
+mapping `Match = PAIR`, `Insert = INSERTION`, `Delete = DELETION`: the base
+pair HMM includes `q = λ/μ` on parent-emitting destinations and `1-q` on
+termination, and TKF92 fragmentization scales emitting-state rows by `1-r` and
+adds `r` on the diagonal (`r + (1-r)Q`), leaving the START row unchanged.
+
+**Priors and root normalisation.** `SeqLenPrior` matches ALIFRITZ's
+`logprob_of_seqlen` exactly. `fillP` is a joint pair HMM: summing over all
+child alignments for fixed parent length `L` gives exactly
+`logprob_of_seqlen(L)`. ALIFRITZ subtracts `logprob_of_seqlen(parent)` for
+each edge whose parent is not the root, and does not subtract it at the root.
+Our assembly adds a root prior once and subtracts the parent prior on every
+edge; for one root edge these agree, while for a binary root the source code as
+written retains an extra root length factor per root child edge.
+
+`FragmentAwarePrior` (used by `MyTKFTransducer`, not by `Tkf92Alifritz`) uses
+maximal present-column runs in a node's mapping, whereas the integrated TKF92
+model's `blocks_of_alignment` splits at any sequence's gap/non-gap change.
+These agree on single-column/block-aligned cases but differ when a
+node-present run spans a block border caused by another sequence.
 
 ## 5. Machines as automata (general representation)
 
@@ -289,9 +321,10 @@ likelihood and the re-estimation DP.
 
 Concrete models become thin compositions, e.g.:
 
-- `MyTKFTransducer` (insertion-only machine, plain preset)
-- `Tkf92Alifritz<FragmentAwarePrior|SeqLenPrior, FragmentLengthPrior|SeqLenPrior>`
-- `MyTKFTransducer` is an alias for the first of those
+- `MyTKFTransducer` (insertion-only machine, fragment-aware root, no edge
+  normaliser)
+- `Tkf92Alifritz` (ALIFRITZ `fillP` pair machine with `SeqLenPrior` root and
+  parent normaliser)
 
 `Machine` with arbitrary state counts already covers CID (extra boundary
 states), H20 and long-indel (extra states for non-geometric length

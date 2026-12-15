@@ -153,25 +153,23 @@ pub trait Transducer: Clone + Display {
 /// This is the blanket implementation of [`Transducer`]: models are usually thin
 /// aliases of it with concrete strategies, e.g. the TKF92 presets.
 #[derive(Clone)]
-pub struct ComposedTransducer<M, R, P, S>
+pub struct ComposedTransducer<M, R, P>
 where
-    S: TransducerParams,
-    M: PairMachine<Params = S>,
-    R: NodePrior<Params = S>,
-    P: NodePrior<Params = S>,
+    M: PairMachine,
+    R: NodePrior<Params = <M as PairMachine>::Params>,
+    P: NodePrior<Params = <M as PairMachine>::Params>,
 {
     pair_machine: M,
     root_prior: R,
     parent_prior: P,
-    params: S,
+    params: <M as PairMachine>::Params,
 }
 
-impl<M, R, P, S> ComposedTransducer<M, R, P, S>
+impl<M, R, P> ComposedTransducer<M, R, P>
 where
-    S: TransducerParams,
-    M: PairMachine<Params = S>,
-    R: NodePrior<Params = S>,
-    P: NodePrior<Params = S>,
+    M: PairMachine,
+    R: NodePrior<Params = <M as PairMachine>::Params>,
+    P: NodePrior<Params = <M as PairMachine>::Params>,
 {
     /// Composes the three strategies and validates the parameters.
     pub fn compose(pair_machine: M, root_prior: R, parent_prior: P, params: &[f64]) -> Self {
@@ -179,52 +177,50 @@ where
             pair_machine,
             root_prior,
             parent_prior,
-            params: S::from_slice(params),
+            params: <M as PairMachine>::Params::from_slice(params),
         }
     }
 
     /// The model parameters.
-    pub fn params(&self) -> &S {
+    pub fn params(&self) -> &<M as PairMachine>::Params {
         &self.params
     }
 }
 
-impl<M, R, P, S> Transducer for ComposedTransducer<M, R, P, S>
+impl<M, R, P> Transducer for ComposedTransducer<M, R, P>
 where
-    S: TransducerParams,
-    M: PairMachine<Params = S>,
-    R: NodePrior<Params = S>,
-    P: NodePrior<Params = S>,
+    M: PairMachine,
+    R: NodePrior<Params = <M as PairMachine>::Params>,
+    P: NodePrior<Params = <M as PairMachine>::Params>,
 {
-    type Params = S;
+    type Params = <M as PairMachine>::Params;
 
-    fn pair_machine(&self) -> &impl PairMachine<Params = S> {
+    fn pair_machine(&self) -> &impl PairMachine<Params = Self::Params> {
         &self.pair_machine
     }
 
-    fn root_prior(&self) -> &impl NodePrior<Params = S> {
+    fn root_prior(&self) -> &impl NodePrior<Params = Self::Params> {
         &self.root_prior
     }
 
-    fn parent_prior(&self) -> &impl NodePrior<Params = S> {
+    fn parent_prior(&self) -> &impl NodePrior<Params = Self::Params> {
         &self.parent_prior
     }
 
-    fn params(&self) -> &S {
+    fn params(&self) -> &Self::Params {
         &self.params
     }
 
-    fn params_mut(&mut self) -> &mut S {
+    fn params_mut(&mut self) -> &mut Self::Params {
         &mut self.params
     }
 }
 
-impl<M, R, P, S> Default for ComposedTransducer<M, R, P, S>
+impl<M, R, P> Default for ComposedTransducer<M, R, P>
 where
-    S: TransducerParams,
-    M: PairMachine<Params = S> + Default,
-    R: NodePrior<Params = S> + Default,
-    P: NodePrior<Params = S> + Default,
+    M: PairMachine + Default,
+    R: NodePrior<Params = <M as PairMachine>::Params> + Default,
+    P: NodePrior<Params = <M as PairMachine>::Params> + Default,
 {
     /// Composes the default strategies with the validated default parameters.
     fn default() -> Self {
@@ -232,17 +228,16 @@ where
             pair_machine: M::default(),
             root_prior: R::default(),
             parent_prior: P::default(),
-            params: S::from_slice(&[]),
+            params: <M as PairMachine>::Params::from_slice(&[]),
         }
     }
 }
 
-impl<M, R, P, S> Display for ComposedTransducer<M, R, P, S>
+impl<M, R, P> Display for ComposedTransducer<M, R, P>
 where
-    S: TransducerParams,
-    M: PairMachine<Params = S>,
-    R: NodePrior<Params = S>,
-    P: NodePrior<Params = S>,
+    M: PairMachine,
+    R: NodePrior<Params = <M as PairMachine>::Params>,
+    P: NodePrior<Params = <M as PairMachine>::Params>,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(

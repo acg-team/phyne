@@ -94,8 +94,7 @@ impl Display for InsertOnlyMachine {
 
 /// Plain TKF92 transducer: insertion-only pair-machine strategy, fragment-aware
 /// root prior, and no edge parent prior.
-pub type MyTKFTransducer =
-    ComposedTransducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior, Tkf92Params>;
+pub type MyTKFTransducer = ComposedTransducer<InsertOnlyMachine, FragmentAwarePrior, ZeroPrior>;
 
 impl MyTKFTransducer {
     /// Creates the plain TKF92 transducer from `[lambda, mu, r]`, replacing

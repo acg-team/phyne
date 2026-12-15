@@ -1156,21 +1156,16 @@ mod private_tests {
     use crate::alignment::{Alignment, Sequences, MASA};
     use crate::phylo_info::PhyloInfoBuilder;
     use crate::tkf_model::transducer::{
-        AlifritzMachine, FragmentAwarePrior, FragmentLengthPrior, InsertOnlyMachine,
-        MyTKFTransducer, SeqLenPrior, Tkf92Alifritz, Tkf92Params, ZeroPrior,
+        FragmentAwarePrior, FragmentLengthPrior, InsertOnlyMachine, MyTKFTransducer, SeqLenPrior,
+        Tkf92Alifritz, ZeroPrior,
     };
     use crate::transducer::{
         ln_path_score, Accum, ComposedTransducer, PairState, Transducer, TransducerIndelCostBuilder,
     };
     use crate::{record_wo_desc as record, tree};
 
-    /// Alifritz machine with the fragment-aware priors.
-    fn alifritz() -> Tkf92Alifritz<FragmentAwarePrior, FragmentLengthPrior> {
-        Default::default()
-    }
-
-    /// Alifritz machine with the marginal sequence-length priors.
-    fn alifritz_seq_len() -> Tkf92Alifritz<SeqLenPrior, SeqLenPrior> {
+    /// ALIFRITZ machine with the marginal sequence-length priors.
+    fn alifritz() -> Tkf92Alifritz {
         Default::default()
     }
 
@@ -1624,13 +1619,8 @@ mod private_tests {
     }
 
     #[test]
-    fn reestimate_internal_node_matches_brute_force_alifritz_fragment_aware() {
+    fn reestimate_internal_node_matches_brute_force_alifritz() {
         check(alifritz(), cherry_phylo(), "I");
-    }
-
-    #[test]
-    fn reestimate_internal_node_matches_brute_force_alifritz_seq_len() {
-        check(alifritz_seq_len(), cherry_phylo(), "I");
     }
 
     /// Root prior and parent prior from different families: exercises the
@@ -1638,7 +1628,7 @@ mod private_tests {
     #[test]
     fn reestimate_internal_node_matches_brute_force_mixed_priors() {
         check(
-            Tkf92Alifritz::<FragmentAwarePrior, SeqLenPrior>::default(),
+            ComposedTransducer::<InsertOnlyMachine, FragmentAwarePrior, SeqLenPrior>::default(),
             cherry_phylo(),
             "I",
         );
@@ -1729,7 +1719,6 @@ mod private_tests {
                 let outcomes = [
                     check_node(MyTKFTransducer::default(), phylo.clone(), node),
                     check_node(alifritz(), phylo.clone(), node),
-                    check_node(alifritz_seq_len(), phylo.clone(), node),
                 ];
                 for outcome in outcomes {
                     n_assignment_changed += usize::from(outcome.assignment_changed);
@@ -1812,7 +1801,6 @@ mod private_tests {
                 let outcomes = [
                     check_node(MyTKFTransducer::default(), phylo.clone(), node),
                     check_node(alifritz(), phylo.clone(), node),
-                    check_node(alifritz_seq_len(), phylo.clone(), node),
                 ];
                 for outcome in outcomes {
                     n_assignment_changed += usize::from(outcome.assignment_changed);
@@ -1997,14 +1985,7 @@ mod private_tests {
                 "TKF92",
                 count_changes(MyTKFTransducer::default(), &datasets),
             ),
-            (
-                "Alifritz FragmentAware",
-                count_changes(alifritz(), &datasets),
-            ),
-            (
-                "Alifritz SeqLen",
-                count_changes(alifritz_seq_len(), &datasets),
-            ),
+            ("Alifritz", count_changes(alifritz(), &datasets)),
         ];
         for (label, counts) in per_model {
             println!(
@@ -2073,7 +2054,6 @@ mod private_tests {
                 let node = *node;
                 check_node(MyTKFTransducer::default(), phylo.clone(), node);
                 check_node(alifritz(), phylo.clone(), node);
-                check_node(alifritz_seq_len(), phylo.clone(), node);
                 n_nodes += 1;
             }
             n_datasets += 1;
@@ -2093,7 +2073,6 @@ mod private_tests {
         check_clean_objective(&MyTKFTransducer::default(), caterpillar_phylo());
         check_clean_objective(&alifritz(), cherry_phylo());
         check_clean_objective(&alifritz(), caterpillar_phylo());
-        check_clean_objective(&alifritz_seq_len(), caterpillar_phylo());
     }
 
     /// With the re-estimated node at the root of a cherry, every edge of the
@@ -2131,32 +2110,19 @@ mod private_tests {
         #[case] b_row: &[u8],
     ) {
         let plain = MyTKFTransducer::default();
-        let no_priors =
-            ComposedTransducer::<InsertOnlyMachine, ZeroPrior, ZeroPrior, Tkf92Params>::default();
-        let seq_len =
-            ComposedTransducer::<InsertOnlyMachine, SeqLenPrior, SeqLenPrior, Tkf92Params>::default(
-            );
-        let alifritz_frag = alifritz();
-        let alifritz_len = alifritz_seq_len();
-        let mixed_frag_root = ComposedTransducer::<
-            AlifritzMachine,
-            FragmentAwarePrior,
-            SeqLenPrior,
-            Tkf92Params,
-        >::default();
-        let mixed_len_root = ComposedTransducer::<
-            AlifritzMachine,
-            SeqLenPrior,
-            FragmentLengthPrior,
-            Tkf92Params,
-        >::default();
+        let no_priors = ComposedTransducer::<InsertOnlyMachine, ZeroPrior, ZeroPrior>::default();
+        let seq_len = ComposedTransducer::<InsertOnlyMachine, SeqLenPrior, SeqLenPrior>::default();
+        let alifritz = alifritz();
+        let mixed_frag_root =
+            ComposedTransducer::<InsertOnlyMachine, FragmentAwarePrior, SeqLenPrior>::default();
+        let mixed_len_root =
+            ComposedTransducer::<InsertOnlyMachine, SeqLenPrior, FragmentLengthPrior>::default();
 
         let rows = (root_row, a_row, b_row);
         check_root_equals_clean_logl(&plain, rows);
         check_root_equals_clean_logl(&no_priors, rows);
         check_root_equals_clean_logl(&seq_len, rows);
-        check_root_equals_clean_logl(&alifritz_frag, rows);
-        check_root_equals_clean_logl(&alifritz_len, rows);
+        check_root_equals_clean_logl(&alifritz, rows);
         check_root_equals_clean_logl(&mixed_frag_root, rows);
         check_root_equals_clean_logl(&mixed_len_root, rows);
     }
@@ -2463,13 +2429,6 @@ mod private_tests {
     #[test]
     fn reestimate_pair_matches_brute_force_alifritz() {
         check_pair(alifritz(), caterpillar_phylo(), "I2", "I1");
-        check_pair(alifritz_seq_len(), caterpillar_phylo(), "I2", "I1");
-        check_pair(
-            Tkf92Alifritz::<FragmentAwarePrior, SeqLenPrior>::default(),
-            caterpillar_phylo(),
-            "I2",
-            "I1",
-        );
     }
 
     #[test]
@@ -2588,7 +2547,6 @@ mod private_tests {
         check_long_pair(&MyTKFTransducer::default(), 10);
         check_long_pair(&MyTKFTransducer::default(), 100);
         check_long_pair(&alifritz(), 50);
-        check_long_pair(&alifritz_seq_len(), 50);
     }
 
     /// The fixed neighbours only change presence a few times, so the DP has
@@ -2607,8 +2565,7 @@ mod private_tests {
         let msa = MASA::from_aligned_with_ancestral(seqs, &tree).unwrap();
         let phylo = PhyloInfo { msa, tree };
         check_pair(MyTKFTransducer::default(), phylo.clone(), "R", "I");
-        check_pair(alifritz(), phylo.clone(), "R", "I");
-        check_pair(alifritz_seq_len(), phylo, "R", "I");
+        check_pair(alifritz(), phylo, "R", "I");
     }
 
     /// The pair anchor rule must reproduce the TKF92 `DOLLO_ASSIGNMENTS` table
@@ -2704,8 +2661,7 @@ mod private_tests {
             phylo.clone(),
             &["I1", "I2", "I3", "R"],
         );
-        check_nodes(alifritz(), phylo.clone(), &["I1", "I2", "I3"]);
-        check_nodes(alifritz_seq_len(), phylo, &["I1", "I2", "I3"]);
+        check_nodes(alifritz(), phylo, &["I1", "I2", "I3"]);
     }
 
     /// A chain `U - X - Y - Z` with `U` and `Z` distance three apart. Column 0
