@@ -689,10 +689,8 @@ mod tests {
     #[case::one_negative_sum_1(&[-0.1, 0.5, 0.6, 0.0])]
     fn negative_frequencies(#[case] freqs: &[f64]) {
         assert_matches!(
-            validate_dna_frequencies(&frequencies!(freqs)),
-            Err(Error::SubstitutionModel(
-                SubstitutionModelError::NegativeFrequency { .. }
-            ))
+            validate_dna_frequencies(&frequencies!(freqs)).unwrap_err(),
+            Error::SubstitutionModel(SubstitutionModelError::NegativeFrequency { name }) if name == "DNA"
         );
     }
 
@@ -704,22 +702,11 @@ mod tests {
     #[case::too_many(&[0.1, 0.1, 0.1, 0.1, 0.1, 0.1])]
     #[case::valid_protein(&[1.0 / 20.0; 20])]
     fn wrong_number_of_frequencies(#[case] freqs: &[f64]) {
-        match validate_dna_frequencies(&frequencies!(freqs)) {
-            Err(Error::SubstitutionModel(SubstitutionModelError::FrequencyCount {
-                name,
-                actual,
-                expected,
-            })) => {
-                assert_eq!(name, "DNA");
-                assert_eq!(actual, freqs.len());
-                assert_eq!(expected, DNA_N);
-            }
-            _ => panic!(
-                "Expected FrequencyCount error for DNA with actual = {} and expected = {}",
-                freqs.len(),
-                DNA_N
-            ),
-        }
+        assert_matches!(
+            validate_dna_frequencies(&frequencies!(freqs)).unwrap_err(),
+            Error::SubstitutionModel(SubstitutionModelError::FrequencyCount { name, actual, expected })
+                if name == "DNA" && actual == freqs.len() && expected == DNA_N
+        );
     }
 
     #[rstest]
@@ -728,10 +715,8 @@ mod tests {
     #[case::sum_above_1_large(&[0.4, 1.3, 0.2, 0.2])]
     fn frequencies_dont_sum_to_1(#[case] freqs: &[f64]) {
         assert_matches!(
-            validate_dna_frequencies(&frequencies!(freqs)),
-            Err(Error::SubstitutionModel(
-                SubstitutionModelError::FrequencySum { .. }
-            ))
+            validate_dna_frequencies(&frequencies!(freqs)).unwrap_err(),
+            Error::SubstitutionModel(SubstitutionModelError::FrequencySum { name }) if name == "DNA"
         );
     }
 
@@ -740,14 +725,13 @@ mod tests {
         for i in 0..DNA_N {
             let mut degenerate_freqs = vec![0.0; DNA_N];
             degenerate_freqs[i] = 1.0;
+            assert_matches!(
+                validate_dna_frequencies(&frequencies!(&degenerate_freqs)).unwrap_err(),
+                Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies { name }) if name == "DNA"
+            );
+        }
+    }
 
-            match validate_dna_frequencies(&frequencies!(&degenerate_freqs)) {
-                Err(Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies {
-                    name,
-                })) => {
-                    assert_eq!(name, "DNA");
-                }
-                _ => panic!("Expected DegenerateFrequencies error for DNA"),
             }
         }
     }
