@@ -732,8 +732,37 @@ mod tests {
         }
     }
 
-            }
-        }
+    #[rstest]
+    #[case::zero_first(&[0.0, 1.2, 1.4, 1.5, 3.5])]
+    #[case::zero_second(&[1.2, 0.0, 1.5])]
+    #[case::zero_last(&[1.2, 1.4, 1.5, 0.0])]
+    fn zero_rates(#[case] rates: &[f64]) {
+        assert_matches!(
+            validate_dna_rates(rates).unwrap_err(),
+            Error::SubstitutionModel(SubstitutionModelError::ZeroRate { name }) if name == "DNA"
+        );
+    }
+
+    #[rstest]
+    #[case::nan_first(&[f64::NAN, 1.2, 1.4, 1.5, 3.5])]
+    #[case::nan_second(&[1.2, f64::NAN, 1.5])]
+    #[case::nan_last(&[1.2, 1.4, 1.5, f64::NAN])]
+    fn nan_rates(#[case] rates: &[f64]) {
+        assert_matches!(
+            validate_dna_rates(rates).unwrap_err(),
+            Error::SubstitutionModel(SubstitutionModelError::NonNumericRate { name }) if name == "DNA"
+        );
+    }
+
+    #[rstest]
+    #[case::infinite_first(&[f64::INFINITY, 1.2, 1.4, 1.5, 3.5])]
+    #[case::infinite_second(&[1.2, f64::INFINITY, 1.5])]
+    #[case::infinite_last(&[1.2, 1.4, 1.5, f64::INFINITY])]
+    fn infinite_rates(#[case] rates: &[f64]) {
+        assert_matches!(
+            validate_dna_rates(rates).unwrap_err(),
+            Error::SubstitutionModel(SubstitutionModelError::InfiniteRate { name }) if name == "DNA"
+        );
     }
 
     #[test]
