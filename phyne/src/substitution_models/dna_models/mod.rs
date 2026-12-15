@@ -872,6 +872,44 @@ mod tests {
         );
     }
 
+    #[test]
+    fn tn93_create_valid() {
+        let model = TN93::create(&EQUAL_FREQS, &[0.2; TN93_PARAM_N]);
+        assert!(model.is_ok());
+    }
+
+    #[rstest]
+    #[case::one_too_many(&[0.1, 0.2, 0.3])]
+    #[case::too_many(&[0.2; 5])]
+    #[case::too_few(&[0.1])]
+    fn tn93_create_with_wrong_param_count(#[case] params: &[f64]) {
+        let error = TN93::create(&EQUAL_FREQS, params).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount { name, expected, actual })
+                if name == "TN93" && expected == TN93::param_count() && actual == params.len()
+        );
+    }
+
+    #[test]
+    fn gtr_create_valid() {
+        let model = GTR::create(&EQUAL_FREQS, &[0.2; GTR_PARAM_N]);
+        assert!(model.is_ok());
+    }
+
+    #[rstest]
+    #[case::one_too_many(&[0.1; 6])]
+    #[case::too_many(&[0.2; 10])]
+    #[case::too_few(&[0.1; 4])]
+    fn gtr_create_with_wrong_param_count(#[case] params: &[f64]) {
+        let error = GTR::create(&EQUAL_FREQS, params).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount { name, expected, actual })
+                if name == "GTR" && expected == GTR::param_count() && actual == params.len()
+        );
+    }
+
     fn assert_dna_negative_rate_error(error: Error) {
         assert_matches!(
             error,
