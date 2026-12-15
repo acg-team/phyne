@@ -733,6 +733,17 @@ mod tests {
     }
 
     #[rstest]
+    #[case::negative_first(&[-0.1, 1.2, 1.4, 1.5, 3.5])]
+    #[case::negative_second(&[1.2, -0.1, 1.5])]
+    #[case::negative_last(&[1.2, 1.4, 1.5, -0.1])]
+    fn negative_rates(#[case] rates: &[f64]) {
+        assert_matches!(
+            validate_dna_rates(rates).unwrap_err(),
+            Error::SubstitutionModel(SubstitutionModelError::NegativeRate { name }) if name == "DNA"
+        );
+    }
+
+    #[rstest]
     #[case::zero_first(&[0.0, 1.2, 1.4, 1.5, 3.5])]
     #[case::zero_second(&[1.2, 0.0, 1.5])]
     #[case::zero_last(&[1.2, 1.4, 1.5, 0.0])]
