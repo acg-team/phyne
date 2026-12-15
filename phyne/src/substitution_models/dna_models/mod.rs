@@ -821,14 +821,16 @@ mod tests {
         assert!(model.is_ok());
     }
 
-    #[test]
-    fn jc69_create_with_params() {
-        let model = JC69::create(&EQUAL_FREQS, &[0.1]);
+    #[rstest]
+    #[case::one(&[0.1])]
+    #[case::two(&[0.1, 0.2])]
+    #[case::ten(&[0.25; 10])]
+    fn jc69_create_with_params(#[case] params: &[f64]) {
+        let error = JC69::create(&EQUAL_FREQS, params).unwrap_err();
         assert_matches!(
-            model,
-            Err(Error::SubstitutionModel(
-                SubstitutionModelError::ParameterCount { .. }
-            ))
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount { name, expected, actual })
+                if name == "JC69" && expected == JC69::param_count() && actual == params.len()
         );
     }
 
