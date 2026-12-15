@@ -853,6 +853,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn hky_create_valid() {
+        let model = HKY::create(&EQUAL_FREQS, &[0.2]);
+        assert!(model.is_ok());
+    }
+
+    #[rstest]
+    #[case::one_too_many(&[0.1, 0.2])]
+    #[case::too_many(&[0.2; 5])]
+    #[case::too_few(&[])]
+    fn hky_create_with_wrong_param_count(#[case] params: &[f64]) {
+        let error = HKY::create(&EQUAL_FREQS, params).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount { name, expected, actual })
+                if name == "HKY" && expected == HKY::param_count() && actual == params.len()
+        );
+    }
+
     fn assert_dna_negative_rate_error(error: Error) {
         assert_matches!(
             error,
