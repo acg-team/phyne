@@ -2,7 +2,7 @@ use std::fmt::Display;
 
 use crate::alignment::AncestralAlignment;
 use crate::evolutionary_models::FreqVector;
-use crate::likelihood::{ModelSearchCost, ParamRange, TreeSearchCost};
+use crate::optimisers::{ModelSearchCost, ParamRange, TreeSearchCost};
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::{QMatrix, SubstModel, SubstitutionCost, SubstitutionCostBuilder};
 use crate::tree::Tree;
@@ -48,7 +48,7 @@ impl<Q: QMatrix, T: TKFModel, AA: AncestralAlignment> ModelSearchCost for TKFCos
     }
 
     fn param_count(&self) -> usize {
-        self.indel_cost.model.params().len() + self.subst_cost.model.qmatrix.params().len()
+        self.indel_cost.param_count() + self.subst_cost.param_count()
     }
 
     fn param(&self, idx: usize) -> f64 {
@@ -79,16 +79,16 @@ impl<Q: QMatrix, T: TKFModel, AA: AncestralAlignment> ModelSearchCost for TKFCos
         self.subst_cost.param_range(idx)
     }
 
+    fn freqs(&self) -> &FreqVector {
+        self.subst_cost.freqs()
+    }
+
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()> {
         self.subst_cost.set_freqs(freqs)
     }
 
     fn empirical_freqs(&self) -> FreqVector {
         self.subst_cost.info.freqs()
-    }
-
-    fn freqs(&self) -> &FreqVector {
-        self.subst_cost.freqs()
     }
 }
 
@@ -181,7 +181,7 @@ impl<Q: QMatrix, T: TKFModel, AA: AncestralAlignment> TKFCost<Q, T, AA> {
 /// # Example
 /// ```rust
 /// use phyne::alignment::{Alignment, AncestralAlignment, Sequences, MASA};
-/// use crate::phyne::likelihood::ModelSearchCost;
+/// use phyne::optimisers::ModelSearchCost;
 /// use phyne::substitution_models::{dna_models::GTR, SubstModel};
 /// use phyne::tkf_model::{TKF92IndelModel, TKFCostBuilder};
 /// use phyne::{record_wo_desc as record, tree};
@@ -245,4 +245,5 @@ mod tkf92_fixed_fragmentation;
 pub use tkf92_fixed_fragmentation::*;
 
 #[cfg(test)]
+#[cfg_attr(coverage, coverage(off))]
 mod tkf_numerical_tests;

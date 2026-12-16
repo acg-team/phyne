@@ -1,7 +1,6 @@
 use std::fmt::Display;
 
-use crate::likelihood::TreeSearchCost;
-use crate::optimisers::{optimise_branch, MoveCostInfo, MoveOptimiser};
+use crate::optimisers::{optimise_branch, MoveCostInfo, MoveOptimiser, TreeSearchCost};
 use crate::tree::{
     NodeIdx::{self, Leaf},
     Tree,

@@ -6,8 +6,9 @@ use argmin::core::{CostFunction, Executor, IterState, State};
 use argmin::solver::brent::BrentOpt;
 use log::{debug, info};
 
-use crate::likelihood::TreeSearchCost;
-use crate::optimisers::{SingleValOptResult, StopCondition, TreeOptimisationResult};
+use crate::optimisers::{
+    SingleValOptResult, StopCondition, TreeOptimisationResult, TreeSearchCost,
+};
 use crate::tree::NodeIdx;
 use crate::{Result, MAX_BLEN};
 
@@ -60,7 +61,7 @@ impl<C: TreeSearchCost + Clone + Display> BranchOptimiser<C> {
             curr_cost = self.single_optimisation_iteration()?;
             delta = curr_cost - prev_cost;
             costs.push(curr_cost);
-            debug_assert_eq!(curr_cost, self.c.cost());
+            debug_assert_eq!(curr_cost, self.c.clone().cost());
         }
 
         info!("Done optimising branch lengths");
@@ -176,7 +177,7 @@ mod private_tests {
     use std::path::Path;
 
     use crate::alignment::MSA;
-    use crate::likelihood::TreeSearchCost;
+    use crate::optimisers::TreeSearchCost;
     use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
     use crate::pip_model::{PIPCostBuilder as PIPCB, PIPModel};
     use crate::substitution_models::{

@@ -6,8 +6,9 @@ use argmin::solver::brent::BrentOpt;
 use log::{debug, info, warn};
 
 use crate::evolutionary_models::FrequencyOptimisation;
-use crate::likelihood::ModelSearchCost;
-use crate::optimisers::{ModelOptimisationResult, SingleValOptResult, StopCondition};
+use crate::optimisers::{
+    ModelOptimisationResult, ModelSearchCost, SingleValOptResult, StopCondition,
+};
 use crate::Result;
 
 pub struct ModelOptimiser<C: ModelSearchCost + Display + Clone> {
@@ -62,7 +63,7 @@ impl<C: ModelSearchCost + Display + Clone> ModelOptimiser<C> {
             costs.push(curr_cost);
         }
 
-        debug_assert_eq!(curr_cost, self.c.cost());
+        debug_assert_eq!(curr_cost, self.c.clone().cost());
         info!("Done optimising model parameters");
         info!("Final cost: {curr_cost}, achieved in {iterations} iteration(s)");
 
@@ -109,12 +110,11 @@ impl<C: ModelSearchCost + Display + Clone> ModelOptimiser<C> {
             debug!("Optimising parameter {param:?} from value {start_value} with cost {curr_cost}");
             let param_opt = self.opt_parameter(param, start_value)?;
             if param_opt.final_cost < curr_cost {
-                // Parameter will have been reset by the optimiser, set it back to start value
-                self.c.set_param(param, start_value);
                 continue;
             }
             self.c.set_param(param, param_opt.value);
             curr_cost = param_opt.final_cost;
+            debug_assert_eq!(curr_cost, self.c.clone().cost());
             debug!(
                 "Optimised parameter {param:?} to value {} with cost {curr_cost}",
                 param_opt.value
@@ -160,12 +160,7 @@ impl<C: ModelSearchCost> CostFunction for ParamOptimiser<C> {
     type Output = f64;
 
     fn cost(&self, value: &f64) -> anyhow::Result<f64> {
-        let value = if value.is_nan() || value.is_sign_negative() {
-            0.0
-        } else {
-            *value
-        };
-        self.cost.borrow_mut().set_param(self.param, value);
+        self.cost.borrow_mut().set_param(self.param, *value);
         Ok(-self.cost.borrow().cost())
     }
 
@@ -181,7 +176,7 @@ mod tests {
 
     use assert_matches::assert_matches;
 
-    use crate::likelihood::ModelSearchCost;
+    use crate::optimisers::ModelSearchCost;
     use crate::phylo_info::PhyloInfoBuilder as PIB;
     use crate::pip_model::{PIPCostBuilder as PIPCB, PIPModel};
     use crate::substitution_models::{

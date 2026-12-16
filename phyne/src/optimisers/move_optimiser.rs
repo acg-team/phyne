@@ -1,6 +1,6 @@
 use std::fmt::Display;
 
-use crate::likelihood::TreeSearchCost;
+use crate::optimisers::TreeSearchCost;
 use crate::tree::{NodeIdx, Tree};
 use crate::Result;
 

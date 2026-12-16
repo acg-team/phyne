@@ -4,7 +4,7 @@ use log::{info, warn};
 use rand::{Rng, SeedableRng};
 
 use crate::alignment::{block_borders_enforced_by_ancestral_seqs, AncestralAlignment, Mapping};
-use crate::likelihood::TreeSearchCost;
+use crate::optimisers::TreeSearchCost;
 use crate::phylo_info::PhyloInfo;
 use crate::random::RandomGenerator;
 use crate::tkf_model::reestimate::cache::{
@@ -166,7 +166,7 @@ struct BackTrackingResult {
 /// # use phyne::Result;
 /// # fn main() -> Result<()> {
 /// use phyne::alignment::{AncestralAlignment, block_borders_enforced_by_ancestral_seqs};
-/// use phyne::likelihood::ModelSearchCost;
+/// use phyne::optimisers::ModelSearchCost;
 /// use phyne::phylo_info::PhyloInfoBuilder;
 /// use phyne::random::DefaultGenerator;
 /// use phyne::tkf_model::{EdgeSeqsReestimator, TKF92IndelModel, TKFIndelCostBuilder};
@@ -248,6 +248,10 @@ where
                  may therefore differ."
             )
         }
+
+        // When this reestimator is created the ancestral seqs might be in a non-Dollo state,
+        // which can happen after an NNI move is applied to the tree.
+        // Then the re-estimation will update the mappings to be Dollo and this logl will never be read.
         let logl = cost.cost();
         EdgeSeqsReestimator {
             dp_table: vec![[f64::NEG_INFINITY; DP_COL_SIZE]; num_blocks],
@@ -396,8 +400,10 @@ where
     /// the tmp values for these nodes are recomputed.
     fn set_invalid(&mut self) {
         let mut model_info = self.cost.model_info.borrow_mut();
-        for edge in self.quartet_edges.edges() {
-            model_info.valid.set(usize::from(*edge), false);
+        for edge_idx in self.quartet_edges.edges() {
+            let idx = usize::from(*edge_idx);
+            model_info.valid.set(idx, false);
+            model_info.valid_for_reestimation.set(idx, false);
         }
     }
 

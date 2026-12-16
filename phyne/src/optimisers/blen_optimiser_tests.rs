@@ -5,8 +5,7 @@ use approx::assert_relative_eq;
 
 use crate::alignment::{Alignment, Sequences, MSA};
 use crate::alphabets::Alphabet;
-use crate::likelihood::TreeSearchCost;
-use crate::optimisers::{BranchOptimiser, StopCondition};
+use crate::optimisers::{BranchOptimiser, StopCondition, TreeSearchCost};
 use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
 use crate::pip_model::{PIPCostBuilder as PIPCB, PIPModel};
 use crate::substitution_models::{dna_models::*, SubstModel, SubstitutionCostBuilder as SCB, WAG};
