@@ -1502,12 +1502,12 @@ fn equal_freqs_protein() {
 
 #[test]
 fn dna_likelihood_underflow() {
-    //fails for code without scaling
+    // fails for code without scaling
 
     let n_taxa = 1024;
     let mut nodes: Vec<String> = (0..n_taxa).map(|i| format!("T{i}:2.0")).collect();
 
-    // split nodes in half and connecting them until full tree is assembled
+    // split nodes in half and connects them until full tree is assembled
     while nodes.len() > 1 {
         nodes = nodes
             .as_chunks::<2>()

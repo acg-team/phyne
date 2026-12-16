@@ -314,6 +314,8 @@ pub struct SubstModelInfo<Q: QMatrix> {
     phantom: PhantomData<Q>,
     node_info: Vec<DMatrix<f64>>,
     node_info_valid: Vec<bool>,
+    /// Cumulative log-scaling factors per node and site, used to correct
+    /// for partial likelihood normalization to prevent numerical underflow.
     log_scales: Vec<DVector<f64>>,
     node_models: Vec<RateMatrix>,
     node_models_valid: Vec<bool>,
