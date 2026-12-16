@@ -16,7 +16,7 @@ use crate::tree::{
     NodeIdx::{self, Internal, Leaf},
     Tree,
 };
-use crate::{bail, Result, MAX_BLEN};
+use crate::{bail, bug, Result, MAX_BLEN};
 
 pub mod dna_models;
 pub use dna_models::*;
@@ -58,7 +58,7 @@ struct Decomposition {
 cfg_if::cfg_if! {
     if #[cfg(not(feature="no-q-decomposition"))] {
 /// Diagonalizes a symmetric matrix and returns its eigenvectors and eigenvalues.
-fn jacobi_eigen(mut sym: DMatrix<f64>) -> Option<(DMatrix<f64>, FreqVector)> {
+fn jacobi_eigen(mut sym: DMatrix<f64>) -> (DMatrix<f64>, FreqVector) {
     let n = sym.nrows();
     let mut u = DMatrix::<f64>::identity(n, n);
 
@@ -82,11 +82,10 @@ fn jacobi_eigen(mut sym: DMatrix<f64>) -> Option<(DMatrix<f64>, FreqVector)> {
 
         // Return eigenvalues at their original scale upon convergence.
         if !changed {
-            return Some((u, sym.diagonal() * scale));
+            return (u, sym.diagonal() * scale);
         }
     }
-    //returns none if it did not converge in 64 sweeps
-    None
+    bug!("Circular Jacobi was not able to converge");
 }
 
 /// Eliminates sym[(p, r)] and updates the eigenvector matrix.
@@ -130,20 +129,20 @@ fn jacobi_rotate(sym: &mut DMatrix<f64>, u: &mut DMatrix<f64>, p: usize, q: usiz
     }
 }
 
-fn decomp<Q: QMatrix>(qmatrix: &Q) -> Option<Decomposition> {
+fn decomp<Q: QMatrix>(qmatrix: &Q) -> Decomposition {
     let freqs = qmatrix.freqs();
     let q = qmatrix.q();
     let sqrt_pi = freqs.map(|pi| pi.sqrt());
     let n = freqs.len();
     let symmetric = DMatrix::from_fn(n, n, |i, j| q[(i, j)] * sqrt_pi[i] / sqrt_pi[j]);
 
-    let (u, eigenvalues) = jacobi_eigen(symmetric)?;
+    let (u, eigenvalues) = jacobi_eigen(symmetric);
 
-    Some(Decomposition {
+    Decomposition {
         left: DMatrix::from_fn(n, n, |i, k| u[(i, k)] / sqrt_pi[i]),
         right: DMatrix::from_fn(n, n, |k, j| u[(j, k)] * sqrt_pi[j]),
         eigenvalues,
-    })
+    }
 }
     }
 }
@@ -151,7 +150,7 @@ fn decomp<Q: QMatrix>(qmatrix: &Q) -> Option<Decomposition> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SubstModel<Q: QMatrix> {
     pub(crate) qmatrix: Q,
-    decomposition: Option<Decomposition>,
+    decomposition: Decomposition,
 }
 
 impl<Q: QMatrix + Default> Default for SubstModel<Q> {
@@ -204,17 +203,12 @@ impl<Q: QMatrix> EvoModel for SubstModel<Q> {
         // starting with 1e5f64 it converges to the same result.
         let time = if time > MAX_BLEN { MAX_BLEN } else { time };
 
-        // fallback in case decomposition doesnt work
-        let Some(decomposition) = &self.decomposition else {
-            return (self.q() * time).exp();
-        };
-
         // scale output by labmda * time
-        let mut scaled_left = decomposition.left.clone();
-        for (k, &lambda) in decomposition.eigenvalues.iter().enumerate() {
+        let mut scaled_left = self.decomposition.left.clone();
+        for (k, &lambda) in self.decomposition.eigenvalues.iter().enumerate() {
             scaled_left.column_mut(k).scale_mut((lambda * time).exp());
         }
-        scaled_left * &decomposition.right
+        scaled_left * &self.decomposition.right
     }
 
     fn q(&self) -> &RateMatrix {

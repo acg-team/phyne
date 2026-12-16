@@ -1533,7 +1533,7 @@ fn equal_freqs_protein() {
 
 #[cfg(test)]
 fn compare_p_to_decomposition_template<Q: QMatrix>(model: SubstModel<Q>) {
-    let d = model.decomposition.as_ref().unwrap();
+    let d = model.decomposition.clone();
 
     // Reconstruct Q = L * Λ * R from its eigendecomposition.
     let mut weighted = d.left.clone();
@@ -1555,8 +1555,8 @@ fn compare_p_to_decomposition_template<Q: QMatrix>(model: SubstModel<Q>) {
 }
 
 #[test]
-fn extreme_rates_for_decomposition() {
-    let rates = [
+fn compare_p_to_decomposition() {
+    let extreme_rates = [
         467.46771733483683,
         0.07044148894930388,
         1.053030992576237e-5,
@@ -1565,7 +1565,7 @@ fn extreme_rates_for_decomposition() {
     ];
     let freqs = &[0.22, 0.26, 0.33, 0.19];
 
-    compare_p_to_decomposition_template(SubstModel::<GTR>::new(freqs, &rates).unwrap());
+    compare_p_to_decomposition_template(SubstModel::<GTR>::new(freqs, &extreme_rates).unwrap());
     compare_p_to_decomposition_template(SubstModel::<JC69>::default());
     compare_p_to_decomposition_template(SubstModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5]).unwrap());
     compare_p_to_decomposition_template(SubstModel::<HKY>::new(freqs, &[0.5]).unwrap());
@@ -1576,13 +1576,7 @@ fn extreme_rates_for_decomposition() {
 }
 
 #[cfg(test)]
-fn p_is_stochastic_template<Q: QMatrix>(model: SubstModel<Q>) {
-    // Make sure spectral decomposition occurs
-    assert!(
-        model.decomposition.is_some(),
-        "no decomposition for {model}"
-    );
-
+fn p_matrix_is_valid_template<Q: QMatrix>(model: SubstModel<Q>) {
     for time in [1e-8, 0.05, 1.0, 1000.0, crate::MAX_BLEN] {
         let p = model.p(time);
         assert_eq!(p.shape(), model.q().shape());
@@ -1596,30 +1590,25 @@ fn p_is_stochastic_template<Q: QMatrix>(model: SubstModel<Q>) {
                 );
             }
 
-            // make sure probabilities of every row add to 1
+            // make sure probabilities of every row add to 1 and are thus valid probabilities
             let sum = row.sum();
-            assert!(
-                (sum - 1.0).abs() <= 1e-10,
-                "{model}, t={time:e}: row {i} sums to {sum:.17e} \
-                 (error {:.3e})",
-                (sum - 1.0).abs()
-            );
+            assert_relative_eq!(sum, 1.0, epsilon = 1e-10);
         }
     }
 }
 
 #[test]
-fn dna_p_is_stochastic() {
-    p_is_stochastic_template(SubstModel::<JC69>::default());
-    p_is_stochastic_template(SubstModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5]).unwrap());
-    p_is_stochastic_template(SubstModel::<HKY>::new(&[0.22, 0.26, 0.33, 0.19], &[0.5]).unwrap());
-    p_is_stochastic_template(
+fn dna_p_is_valid() {
+    p_matrix_is_valid_template(SubstModel::<JC69>::default());
+    p_matrix_is_valid_template(SubstModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5]).unwrap());
+    p_matrix_is_valid_template(SubstModel::<HKY>::new(&[0.22, 0.26, 0.33, 0.19], &[0.5]).unwrap());
+    p_matrix_is_valid_template(
         SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 0.19], &[442.29, 217.81]).unwrap(),
     );
 }
 
 #[test]
-fn gtr_p_is_stochastic() {
+fn gtr_p_is_valid() {
     let extreme_rates = [
         467.46771733483683,
         0.07044148894930388,
@@ -1630,14 +1619,14 @@ fn gtr_p_is_stochastic() {
 
     for freqs in [EQUAL_DNA_FREQS, [0.25, 0.35, 0.3, 0.1]] {
         for rates in [[1.0; 5], [5.0, 1.0, 1.0, 1.0, 1.0], extreme_rates] {
-            p_is_stochastic_template(SubstModel::<GTR>::new(&freqs, &rates).unwrap());
+            p_matrix_is_valid_template(SubstModel::<GTR>::new(&freqs, &rates).unwrap());
         }
     }
 }
 
 #[test]
-fn protein_p_is_stochastic() {
-    p_is_stochastic_template(SubstModel::<WAG>::default());
-    p_is_stochastic_template(SubstModel::<HIVB>::default());
-    p_is_stochastic_template(SubstModel::<BLOSUM>::default());
+fn protein_p_is_valid() {
+    p_matrix_is_valid_template(SubstModel::<WAG>::default());
+    p_matrix_is_valid_template(SubstModel::<HIVB>::default());
+    p_matrix_is_valid_template(SubstModel::<BLOSUM>::default());
 }
