@@ -10,7 +10,7 @@ use nalgebra::DMatrix;
 use crate::alignment::{Alignment, AncestralAlignment, Sequences};
 use crate::alphabets::GAP;
 use crate::asr::AncestralSequenceReconstruction;
-use crate::evolutionary_models::{EvoModel, ProbabilityMatrix};
+use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
 use crate::substitution_models::{QMatrix, SubstModel};
 use crate::tree::Tree;
