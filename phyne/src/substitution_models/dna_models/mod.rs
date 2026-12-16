@@ -937,4 +937,26 @@ mod tests {
         assert_dna_negative_rate_error(TN93::default().set_param(0, -1.0).unwrap_err());
         assert_dna_negative_rate_error(GTR::default().set_param(0, -1.0).unwrap_err());
     }
+
+    #[test]
+    fn gtr_extreme_rates_finite_q() {
+        let model = GTR::create(
+            &[
+                1.0 - 3.0 * f64::EPSILON,
+                f64::EPSILON,
+                f64::EPSILON,
+                f64::EPSILON,
+            ],
+            &[
+                f64::EPSILON,
+                f64::EPSILON,
+                f64::EPSILON,
+                f64::EPSILON,
+                f64::MAX,
+            ],
+        )
+        .unwrap();
+        // is_finite also ensures that the values are not NaN
+        assert!(model.q().iter().all(|&x| x.is_finite()));
+    }
 }
