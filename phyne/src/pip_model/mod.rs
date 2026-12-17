@@ -118,8 +118,8 @@ impl<Q: QMatrix> PIPModel<Q> {
                 pip_q(&mut self.q, self.subst_q.q(), self.params[1]);
             }
             _ => {
-                self.params[param] = value;
                 self.subst_q.set_param(param - 2, value)?;
+                self.params[param] = value;
                 pip_q(&mut self.q, self.subst_q.q(), self.params[1]);
             }
         }
