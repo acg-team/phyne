@@ -55,8 +55,6 @@ struct Decomposition {
     eigenvalues: FreqVector,
 }
 
-cfg_if::cfg_if! {
-    if #[cfg(not(feature="no-q-decomposition"))] {
 /// Diagonalizes a symmetric matrix and returns its eigenvectors and eigenvalues.
 fn jacobi_eigen(mut sym: DMatrix<f64>) -> (DMatrix<f64>, FreqVector) {
     let n = sym.nrows();
@@ -144,8 +142,6 @@ fn decomp<Q: QMatrix>(qmatrix: &Q) -> Decomposition {
         eigenvalues,
     }
 }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SubstModel<Q: QMatrix> {
@@ -156,14 +152,7 @@ pub struct SubstModel<Q: QMatrix> {
 impl<Q: QMatrix + Default> Default for SubstModel<Q> {
     fn default() -> Self {
         let qmatrix = Q::default();
-        cfg_if::cfg_if! {
-            if #[cfg(feature="no-q-decomposition")] {
-                let decomposition = None;
-            } else {
-                let decomposition = decomp(&qmatrix);
-            }
-        }
-
+        let decomposition = decomp(&qmatrix);
         Self {
             qmatrix,
             decomposition,
@@ -183,13 +172,7 @@ impl<Q: QMatrix + QMatrixMaker> SubstModel<Q> {
         Self: Sized,
     {
         let qmatrix = Q::create(frequencies, params)?;
-        cfg_if::cfg_if! {
-            if #[cfg(feature="no-q-decomposition")] {
-                let decomposition = None;
-            } else {
-                let decomposition = decomp(&qmatrix);
-            }
-        }
+        let decomposition = decomp(&qmatrix);
         Ok(Self {
             qmatrix,
             decomposition,
@@ -225,13 +208,7 @@ impl<Q: QMatrix> EvoModel for SubstModel<Q> {
 
     fn set_param(&mut self, param: usize, value: f64) {
         self.qmatrix.set_param(param, value);
-        cfg_if::cfg_if! {
-            if #[cfg(feature="no-q-decomposition")] {
-                self.decomposition = None;
-            } else {
-                self.decomposition = decomp(&self.qmatrix);
-            }
-        }
+        self.decomposition = decomp(&self.qmatrix);
     }
 
     fn freqs(&self) -> &FreqVector {
@@ -240,13 +217,7 @@ impl<Q: QMatrix> EvoModel for SubstModel<Q> {
 
     fn set_freqs(&mut self, pi: FreqVector) -> Result<()> {
         self.qmatrix.set_freqs(pi)?;
-        cfg_if::cfg_if! {
-            if #[cfg(feature="no-q-decomposition")] {
-                self.decomposition = None;
-            } else {
-                self.decomposition = decomp(&self.qmatrix);
-            }
-        }
+        self.decomposition = decomp(&self.qmatrix);
         Ok(())
     }
 
