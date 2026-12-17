@@ -120,7 +120,7 @@ fn protein_freqs_not_updated() {
 #[cfg(test)]
 fn param_fixed_template<Q: QMatrix>(mut model: SubstModel<Q>) {
     // parameters should not change for JC69
-    model.set_param(0, 66.0);
+    assert!(model.set_param(0, 66.0).is_err());
     assert!(model.params().is_empty());
 }
 
@@ -133,7 +133,7 @@ fn dna_params_fixed() {
 fn params_updated_template<Q: QMatrix>(mut model: SubstModel<Q>, new_params: &[f64]) {
     // parameters should change for K80, HKY, TN93, and GTR
     for (i, &param) in new_params.iter().enumerate() {
-        model.set_param(i, param);
+        assert!(model.set_param(i, param).is_ok());
     }
     assert_eq!(model.params(), new_params);
 }
@@ -216,6 +216,13 @@ fn dna_k80_invalid_inputs() {
         SubstModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5, 0.3]),
         Err(Error::SubstitutionModel(
             SubstitutionModelError::ParameterCount { .. }
+        ))
+    );
+
+    assert_matches!(
+        SubstModel::<K80>::new(&EQUAL_DNA_FREQS, &[-0.3]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::NegativeRate { .. }
         ))
     );
 }
@@ -301,6 +308,13 @@ fn dna_hky_invalid_inputs() {
             SubstitutionModelError::ParameterCount { .. }
         ))
     );
+
+    assert_matches!(
+        SubstModel::<HKY>::new(&EQUAL_DNA_FREQS, &[-2.0]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::NegativeRate { .. }
+        ))
+    );
 }
 
 #[test]
@@ -350,6 +364,13 @@ fn dna_gtr_invalid_inputs() {
         SubstModel::<GTR>::new(&[0.22, 0.26, 0.33, 0.19], &[0.5; 3]),
         Err(Error::SubstitutionModel(
             SubstitutionModelError::ParameterCount { .. }
+        ))
+    );
+
+    assert_matches!(
+        SubstModel::<GTR>::new(&EQUAL_DNA_FREQS, &[1.0, -2.0, 1.0, 1.0, 1.0]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::NegativeRate { .. }
         ))
     );
 }
@@ -412,14 +433,48 @@ fn dna_tn93_default() {
 }
 
 #[test]
-fn dna_tn93_incorrect() {
-    assert!(SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 0.19], &[0.5970915]).is_err());
+fn dna_tn93_invalid_inputs() {
+    assert_matches!(
+        SubstModel::<TN93>::new(&[], &[2.0, 1.0, 3.0, 6.0, 0.5]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::FrequencyCount { .. }
+        ))
+    );
 
-    assert!(SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 1.19], &[0.5, 0.6, 0.3]).is_err());
+    assert_matches!(
+        SubstModel::<TN93>::new(&[-0.1, 0.26, 0.33, 0.19], &[2.0, 1.0, 3.0, 6.0, 0.5]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::NegativeFrequency { .. }
+        ))
+    );
 
-    assert!(SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 0.19], &[0.5, 0.6, 0.3, 0.56]).is_err());
+    assert_matches!(
+        SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 1.19], &[0.5, 0.6, 0.3]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::FrequencySum { .. }
+        ))
+    );
 
-    assert!(SubstModel::<TN93>::new(&[], &[2.0, 1.0, 3.0]).is_err());
+    assert_matches!(
+        SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 0.19], &[0.5970915]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::ParameterCount { .. }
+        ))
+    );
+
+    assert_matches!(
+        SubstModel::<TN93>::new(&[0.22, 0.26, 0.33, 0.19], &[0.5, 0.6, 0.3, 0.56]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::ParameterCount { .. }
+        ))
+    );
+
+    assert_matches!(
+        SubstModel::<TN93>::new(&EQUAL_DNA_FREQS, &[1.0, -2.0]),
+        Err(Error::SubstitutionModel(
+            SubstitutionModelError::NegativeRate { .. }
+        ))
+    );
 }
 
 #[test]
@@ -443,7 +498,7 @@ fn dna_normalised_param_change() {
     let k80_old = k80.clone();
     assert_eq!(k80.params(), &[3.0]);
 
-    k80.set_param(0, 10.0);
+    assert!(k80.set_param(0, 10.0).is_ok());
     assert_eq!(k80.q().diagonal().component_mul(k80.freqs()).sum(), -1.0);
     assert_eq!(k80.params(), &[10.0]);
     assert_ne!(k80.params(), k80_old.params());
@@ -597,7 +652,7 @@ fn change_logl_on_param_change_template<Q: QMatrix>(model: SubstModel<Q>) {
 
     for i in 0..c.param_count() {
         let logl = c.cost();
-        c.set_param(i, 100.0);
+        assert!(c.set_param(i, 100.0).is_ok());
         assert_ne!(logl, c.cost());
     }
 }
@@ -617,7 +672,7 @@ fn same_likelihood_on_param_change() {
     let model = SubstModel::<JC69>::default();
     let mut c = SCB::new(model, info).build().unwrap();
     let logl = c.cost();
-    c.set_param(0, 100.0);
+    assert!(c.set_param(0, 100.0).is_err());
     assert_eq!(logl, c.cost());
 }
 
@@ -1337,7 +1392,7 @@ fn modify_model_params_costs_match_template<Q: QMatrix + QMatrixMaker>(model: Su
     let logl = c.cost();
 
     // The likelihood should change if we change model parameters
-    c.set_param(0, 0.5);
+    assert!(c.set_param(0, 0.5).is_ok());
 
     let logl2 = c.cost();
     assert_eq!(logl2, c.cost());

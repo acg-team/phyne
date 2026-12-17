@@ -132,7 +132,9 @@ macro_rules! define_protein_model {
                 PARAM_RANGE_DUMMY
             }
 
-            fn set_param(&mut self, _: usize, _: f64) {}
+            fn set_param(&mut self, _: usize, _: f64) -> Result<()> {
+                bail!(SubstitutionModel, ParameterCount, stringify!($name), 0, 1)
+            }
 
             fn params(&self) -> &[f64] {
                 &[]
@@ -256,6 +258,22 @@ mod tests {
         assert_eq!(model.params().len(), WAG::param_count());
     }
 
+    #[rstest]
+    #[case::one_parameter(&[0.01; 1])]
+    #[case::four_parameters(&[0.1; 4])]
+    #[case::ten_parameters(&[1.1; 10])]
+    fn wag_too_many_params(#[case] params: &[f64]) {
+        let error = WAG::create(&[1.0 / 20.0; 20], params).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
+                name,
+                actual,
+                expected,
+            }) if name == "WAG" && actual == params.len() && expected == 0
+        );
+    }
+
     #[test]
     fn hivb_default_params() {
         let model = HIVB::default();
@@ -264,11 +282,43 @@ mod tests {
         assert_eq!(model.params().len(), HIVB::param_count());
     }
 
+    #[rstest]
+    #[case::one_parameter(&[0.01; 1])]
+    #[case::four_parameters(&[0.1; 4])]
+    #[case::ten_parameters(&[1.1; 10])]
+    fn hivb_too_many_params(#[case] params: &[f64]) {
+        let error = HIVB::create(&[1.0 / 20.0; 20], params).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
+                name,
+                actual,
+                expected,
+            }) if name == "HIVB" && actual == params.len() && expected == 0
+        );
+    }
+
     #[test]
     fn blosum_default_params() {
         let model = BLOSUM::default();
         assert_eq!(model.freqs().as_slice(), BLOSUM_PI.as_slice());
         assert!(model.params().is_empty());
         assert_eq!(model.params().len(), BLOSUM::param_count());
+    }
+
+    #[rstest]
+    #[case::one_parameter(&[0.01; 1])]
+    #[case::four_parameters(&[0.1; 4])]
+    #[case::ten_parameters(&[1.1; 10])]
+    fn blosum_too_many_params(#[case] params: &[f64]) {
+        let error = BLOSUM::create(&[1.0 / 20.0; 20], params).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
+                name,
+                actual,
+                expected,
+            }) if name == "BLOSUM" && actual == params.len() && expected == 0
+        );
     }
 }

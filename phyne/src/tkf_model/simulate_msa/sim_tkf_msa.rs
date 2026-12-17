@@ -321,7 +321,7 @@ mod private_tests {
         );
 
         let freqs = [0.25, 0.25, 0.25, 0.25];
-        let params = [1.0, 0.0, 0.0, 0.0, 0.0];
+        let params = [1.0, f64::EPSILON, f64::EPSILON, f64::EPSILON, f64::EPSILON];
         let subst_model = SubstModel::<GTR>::new(&freqs, &params).unwrap();
         let lambda = 0.19;
         let mu = 0.2;

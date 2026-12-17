@@ -167,9 +167,10 @@ macro_rules! bail {
         return Err($crate::Error::Other($err.into()))
     };
     // Usage: bail!(SubstitutionModel, FrequencyCount, "DNA", 4, actual)
-    (SubstitutionModel, FrequencyCount, $name:expr, $expected:expr, $actual:expr) => {
+    // Works for any `SubstitutionModelError` variant with fields `name`, `expected` and `actual`.
+    (SubstitutionModel, $kind:ident, $name:expr, $expected:expr, $actual:expr) => {
         return Err($crate::Error::SubstitutionModel(
-            $crate::error::SubstitutionModelError::FrequencyCount {
+            $crate::error::SubstitutionModelError::$kind {
                 name: $name.to_string(),
                 expected: $expected,
                 actual: $actual,
@@ -177,75 +178,37 @@ macro_rules! bail {
         ))
     };
     // Usage: bail!(SubstitutionModel, FrequencySum, "DNA")
-    (SubstitutionModel, FrequencySum, $name:expr) => {
+    // Works for any `SubstitutionModelError` variant with the single field `name`.
+    (SubstitutionModel, $kind:ident, $name:expr) => {
         return Err($crate::Error::SubstitutionModel(
-            $crate::error::SubstitutionModelError::FrequencySum {
+            $crate::error::SubstitutionModelError::$kind {
                 name: $name.to_string(),
             },
         ))
     };
-    // Usage: bail!(SubstitutionModel, NegativeFrequency, "DNA")
-    (SubstitutionModel, NegativeFrequency, $name:expr) => {
-        return Err($crate::Error::SubstitutionModel(
-            $crate::error::SubstitutionModelError::NegativeFrequency {
-                name: $name.to_string(),
-            },
-        ))
-    };
-    // Usage: bail!(SubstitutionModel, ParameterCount, "JC69", expected, actual)
-    (SubstitutionModel, ParameterCount, $name:expr, $expected:expr, $actual:expr) => {
-        return Err($crate::Error::SubstitutionModel(
-            $crate::error::SubstitutionModelError::ParameterCount {
-                name: $name.to_string(),
-                expected: $expected,
-                actual: $actual,
-            },
-        ))
-    };
-
-    // Usage: bail!(SubstitutionModel, UnequalFrequencies, "JC69")
-    (SubstitutionModel, UnequalFrequencies, $name:expr) => {
-        return Err($crate::Error::SubstitutionModel(
-            $crate::error::SubstitutionModelError::UnequalFrequencies {
-                name: $name.to_string(),
-            },
-        ))
-    };
-
-    // Usage: bail!(SubstitutionModel, DegenerateFrequencies, "DNA")
-    (SubstitutionModel, DegenerateFrequencies, $name:expr) => {
-        return Err($crate::Error::SubstitutionModel(
-            $crate::error::SubstitutionModelError::DegenerateFrequencies {
-                name: $name.to_string(),
-            },
-        ))
-    };
-
     // Usage: bail!(SubstitutionModel, message)
     (SubstitutionModel, $err:expr) => {
         return Err($crate::Error::SubstitutionModel(
             $crate::error::SubstitutionModelError::Other($err.to_string()),
         ))
     };
-
     // Usage: bail!(EvolutionaryModel, ParameterCount, "PIP", expected, actual)
-    (EvolutionaryModel, ParameterCount, $name:expr, $expected:expr, $actual:expr) => {
+    // Works for any `EvolutionaryModelError` variant with fields `name`, `expected` and `actual`.
+    (EvolutionaryModel, $kind:ident, $name:expr, $expected:expr, $actual:expr) => {
         return Err($crate::Error::EvolutionaryModel(
-            $crate::error::EvolutionaryModelError::ParameterCount {
+            $crate::error::EvolutionaryModelError::$kind {
                 name: $name.to_string(),
                 expected: $expected,
                 actual: $actual,
             },
         ))
     };
-
     // Usage: bail!(EvolutionaryModel, message)
     (EvolutionaryModel, $err:expr) => {
         return Err($crate::Error::EvolutionaryModel(
             $crate::error::EvolutionaryModelError::Other($err.to_string()),
         ))
     };
-
 
     // Usage: bail!(Alignment, "Sequences must be aligned")
     ($variant:ident, $fmt:literal $(, $arg:expr)*) => {

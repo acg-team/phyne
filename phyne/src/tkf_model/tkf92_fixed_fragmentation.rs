@@ -85,7 +85,7 @@ impl TKFModel for TKF92FixedIndelModel {
         self.params[idx]
     }
 
-    fn set_param(&mut self, idx: usize, value: f64) {
+    fn set_param(&mut self, idx: usize, value: f64) -> Result<()> {
         let param = TKF92Parameters::from_primitive(idx);
         match param {
             TKF92Parameters::R => {
@@ -96,6 +96,7 @@ impl TKFModel for TKF92FixedIndelModel {
                 self.params[idx] = value;
             }
         };
+        Ok(())
     }
 
     fn param_range(&self, idx: usize) -> ParamRange {

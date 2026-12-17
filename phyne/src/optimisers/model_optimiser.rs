@@ -112,7 +112,7 @@ impl<C: ModelSearchCost + Display + Clone> ModelOptimiser<C> {
             if param_opt.final_cost < curr_cost {
                 continue;
             }
-            self.c.set_param(param, param_opt.value);
+            self.c.set_param(param, param_opt.value)?;
             curr_cost = param_opt.final_cost;
             debug_assert_eq!(curr_cost, self.c.clone().cost());
             debug!(
@@ -125,8 +125,7 @@ impl<C: ModelSearchCost + Display + Clone> ModelOptimiser<C> {
 
     fn set_empirical_freqs(&mut self) -> Result<()> {
         let emp_freqs = self.c.empirical_freqs();
-        self.c.set_freqs(emp_freqs)?;
-        Ok(())
+        self.c.set_freqs(emp_freqs)
     }
 
     fn opt_parameter(&self, param: usize, start_value: f64) -> Result<SingleValOptResult> {
@@ -160,7 +159,7 @@ impl<C: ModelSearchCost> CostFunction for ParamOptimiser<C> {
     type Output = f64;
 
     fn cost(&self, value: &f64) -> anyhow::Result<f64> {
-        self.cost.borrow_mut().set_param(self.param, *value);
+        self.cost.borrow_mut().set_param(self.param, *value)?;
         Ok(-self.cost.borrow().cost())
     }
 

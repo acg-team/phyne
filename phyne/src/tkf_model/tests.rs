@@ -391,8 +391,8 @@ fn tkf_indel_get_and_set_params_and_freqs() {
     for param_idx in 0..cost.param_count() {
         assert_eq!(cost.param(param_idx), model.param(param_idx));
     }
-    cost.set_param(0, 0.33);
-    model.set_param(0, 0.33);
+    assert!(cost.set_param(0, 0.33).is_ok());
+    assert!(model.set_param(0, 0.33).is_ok());
     for param_idx in 0..cost.param_count() {
         if param_idx == 0 {
             assert_eq!(cost.param(param_idx), 0.33);
@@ -430,10 +430,10 @@ fn tkf_get_and_set_params() {
             );
         }
     }
-    cost.set_param(0, 0.33);
-    cost.set_param(indel_model.param_count() + 1, 0.77);
-    indel_model.set_param(0, 0.33);
-    subst_model.qmatrix.set_param(1, 0.77);
+    assert!(cost.set_param(0, 0.33).is_ok());
+    assert!(cost.set_param(indel_model.param_count() + 1, 0.77).is_ok());
+    assert!(indel_model.set_param(0, 0.33).is_ok());
+    assert!(subst_model.qmatrix.set_param(1, 0.77).is_ok());
 
     for param_idx in 0..cost.param_count() {
         if param_idx < indel_model.param_count() {
@@ -895,7 +895,9 @@ fn modify_tkf92_subst_params_costs_match_template<Q: QMatrix + QMatrixMaker + De
     assert_eq!(logl, ModelSearchCost::cost(&tkf_cost));
 
     // The likelihood should change if we change model parameters
-    tkf_cost.set_param(tkf_indel_model.param_count(), subst_changed_param);
+    assert!(tkf_cost
+        .set_param(tkf_indel_model.param_count(), subst_changed_param)
+        .is_ok());
     let logl2 = ModelSearchCost::cost(&tkf_cost);
     assert_eq!(logl2, ModelSearchCost::cost(&tkf_cost));
     assert_ne!(logl, logl2);
@@ -929,7 +931,7 @@ fn modify_tkf92_indel_params_costs_match_template<Q: QMatrix + Default>() {
 
     // The likelihood should change if we change model parameters
     let param_idx = 0;
-    tkf_cost.set_param(param_idx, tkf_changed_rate);
+    assert!(tkf_cost.set_param(param_idx, tkf_changed_rate).is_ok());
     let logl2 = ModelSearchCost::cost(&tkf_cost);
     assert_eq!(logl2, ModelSearchCost::cost(&tkf_cost));
     assert_ne!(logl, logl2);

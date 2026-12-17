@@ -42,7 +42,7 @@ pub trait QMatrix: Debug + Clone + Display {
     fn param(&self, param: usize) -> f64 {
         self.params()[param]
     }
-    fn set_param(&mut self, param: usize, value: f64);
+    fn set_param(&mut self, param: usize, value: f64) -> Result<()>;
     /// Returns the valid range for a model parameter [min, max], inclusive.
     fn param_range(&self, param: usize) -> ParamRange;
     fn freqs(&self) -> &FreqVector;
@@ -96,8 +96,8 @@ impl<Q: QMatrix> SubstModel<Q> {
         self.qmatrix.q()
     }
 
-    fn set_param(&mut self, param: usize, value: f64) {
-        self.qmatrix.set_param(param, value);
+    fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
+        self.qmatrix.set_param(param, value)
     }
 
     pub fn params(&self) -> &[f64] {
@@ -186,9 +186,10 @@ impl<Q: QMatrix, A: Alignment> ModelSearchCost for SubstitutionCost<Q, A> {
         self.model.qmatrix.param(param)
     }
 
-    fn set_param(&mut self, param: usize, value: f64) {
-        self.model.set_param(param, value);
+    fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
+        self.model.set_param(param, value)?;
         self.tmp.borrow_mut().node_models_valid.fill(false);
+        Ok(())
     }
 
     fn param_range(&self, param: usize) -> ParamRange {

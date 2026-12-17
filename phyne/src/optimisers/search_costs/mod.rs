@@ -134,7 +134,10 @@ pub trait ModelSearchCost {
 
     /// Sets a parameter value or a combination of parameter values (e.g. ratio or sum) by its index (`param_idx`).
     /// The index must be in the range `[0, param_count())`.
-    fn set_param(&mut self, param_idx: usize, value: f64);
+    ///
+    /// Returns an error if the model does not support the given parameter index value or the parameter value provided
+    /// is invalid (e.g. negative for rates).
+    fn set_param(&mut self, param_idx: usize, value: f64) -> Result<()>;
 
     /// Returns the valid range for a model parameter [min, max], inclusive, e.g. `[f64::EPSILON, f64::MAX]`
     /// ([`PARAM_RANGE_POSITIVE`]) for rates, by its index (`param_idx`). The index must be in the range
