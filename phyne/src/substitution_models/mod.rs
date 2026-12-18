@@ -43,6 +43,18 @@ pub trait QMatrix: Debug + Clone + Display {
     fn param(&self, param: usize) -> f64 {
         self.params()[param]
     }
+    fn validate_param(&self, param: usize, _: f64) -> Result<()> {
+        if param >= Self::param_count() {
+            bail!(
+                SubstitutionModel,
+                ParameterCount,
+                Self::name(),
+                Self::param_count(),
+                param
+            );
+        }
+        Ok(())
+    }
     fn set_param(&mut self, param: usize, value: f64) -> Result<()>;
     /// Returns the valid range for a model parameter [min, max], inclusive.
     fn param_range(&self, param: usize) -> ParamRange;
