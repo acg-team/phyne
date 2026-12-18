@@ -50,6 +50,13 @@ enum TKF91SearchParameters {
 /// and [derived parameters](`TKF91SearchParameters`).
 const TKF91_INTERNAL_PARAM_COUNT: usize = 4;
 
+/// TKF91 indel model, where each character is treated as an independent link.
+///
+/// The model has two parameters: insertion rate `lambda` and deletion rate `mu`,
+/// with `0 < lambda < mu`. Each position is its own block, since insertions and deletions
+/// involve single characters only.
+///
+/// See original paper: <https://doi.org/10.1007/BF02193625>
 #[derive(Clone, Debug, PartialEq)]
 pub struct TKF91IndelModel {
     params: Vec<f64>,
@@ -128,7 +135,8 @@ impl TKFModel for TKF91IndelModel {
         (block_len as f64) * ln_tree_event_factor
     }
 
-    /// Since TKF91 is a single-residue indel model, each position is its own block.
+    /// Since TKF91 is a single-residue indel model, each position is its own block, so the
+    /// returned vector is `[1, 2, ..., msa.len()]` (empty for an empty alignment).
     fn get_blocks<AA: AncestralAlignment>(&self, msa: &AA) -> Vec<usize> {
         (1..msa.len() + 1).collect()
     }

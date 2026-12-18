@@ -670,7 +670,7 @@ impl Alignment for MASA {
     /// Returns a map of all the [`PairwiseAlignment`]s at the internal nodes.
     ///
     /// Currently returns an empty map because the internal alignments for `MASA` are not implemented (see issue #150
-    /// https://github.com/acg-team/phyne/issues/150).
+    /// <https://github.com/acg-team/phyne/issues/150>).
     fn internal_alignments(&self) -> &InternalAlignments {
         &self.internal_alignments
     }
@@ -1092,6 +1092,29 @@ fn blocks_for_maps<'a, I: Iterator<Item = &'a Mapping>>(maps: I) -> Vec<usize> {
 /// Determines the block borders from the ancestral alignment. A block border is defined as a
 /// position where any sequence (leaf or internal) changes from gap to non-gap or vice versa.
 /// Returns a sorted vector of the right exclusive block borders.
+///
+/// # Example
+/// ```
+/// use phyne::alignment::{blocks_of_ancestral_alignment, blocks_of_alignment, AncestralAlignment, MASA, Sequences};
+/// use phyne::{record, tree};
+/// # use phyne::Result;
+///
+/// # fn main() -> Result<()> {
+/// // A two-leaf cherry tree with leaves A and B and their ancestor R.
+/// let tree = tree!("(A:1.0,B:1.0)R:1.0;");
+/// let seqs = Sequences::new(vec![
+///     record!("A", None, b"ACGTA"),
+///     record!("B", None, b"A--TT"),
+///     record!("R", None, b"A-GTA"),
+/// ])?;
+/// let phylo = MASA::from_aligned_with_ancestral(seqs, tree)?;
+///
+/// assert_eq!(blocks_of_alignment(&phylo.msa), vec![1, 3, 5]);
+/// // The ancestral sequence R also changes from a gap to a character at position 2,
+/// // which adds a block border at 2.
+/// assert_eq!(blocks_of_ancestral_alignment(&phylo.msa), vec![1, 2, 3, 5]);
+/// # Ok(()) }
+/// ```
 pub fn blocks_of_ancestral_alignment<AA: AncestralAlignment>(msa: &AA) -> Vec<usize> {
     blocks_for_maps(
         msa.ancestral_maps()
@@ -1103,12 +1126,55 @@ pub fn blocks_of_ancestral_alignment<AA: AncestralAlignment>(msa: &AA) -> Vec<us
 /// Determines the block borders from the alignment. A block border is defined as a
 /// position where any sequence (at the leaf nodes) changes from gap to non-gap or vice versa.
 /// Returns a sorted vector of the right exclusive block borders.
+///
+/// # Example
+/// ```
+/// use phyne::alignment::{blocks_of_alignment, Alignment, MSA, Sequences};
+/// use phyne::{record, tree};
+/// # use phyne::Result;
+///
+/// # fn main() -> Result<()> {
+/// // A two-leaf cherry tree with leaves A and B.
+/// let tree = tree!("(A:1.0,B:1.0)R:1.0;");
+/// let seqs = Sequences::new(vec![
+///     record!("A", None, b"ACGTA"),
+///     record!("B", None, b"A--TT"),
+/// ])?;
+/// let phylo = MSA::from_aligned(seqs, tree)?;
+///
+/// // Sequence B changes between gap and non-gap at positions 1 and 3, and the last
+/// // right-exclusive border is always the alignment length (5).
+/// assert_eq!(blocks_of_alignment(&phylo.msa), vec![1, 3, 5]);
+/// # Ok(()) }
+/// ```
 pub fn blocks_of_alignment<A: Alignment>(msa: &A) -> Vec<usize> {
     blocks_for_maps(msa.leaf_maps().values())
 }
 
 /// Returns whether there are block borders that are only enforced by the ancestral sequences.
 /// See [`blocks_of_ancestral_alignment`] and [`blocks_of_alignment`].
+///
+/// # Example
+/// ```
+/// use phyne::alignment::{block_borders_enforced_by_ancestral_seqs, AncestralAlignment, MASA, Sequences};
+/// use phyne::{record, tree};
+/// # use phyne::Result;
+///
+/// # fn main() -> Result<()> {
+/// // A two-leaf cherry tree with leaves A and B and their ancestor R.
+/// let tree = tree!("(A:1.0,B:1.0)R:1.0;");
+/// let seqs = Sequences::new(vec![
+///     record!("A", None, b"ACGTA"),
+///     record!("B", None, b"A--TT"),
+///     record!("R", None, b"A-GTA"),
+/// ])?;
+/// let phylo = MASA::from_aligned_with_ancestral(seqs, tree)?;
+///
+/// // The ancestral sequence R introduces a block border at position 2 that is not
+/// // enforced by the leaf sequences alone.
+/// assert!(block_borders_enforced_by_ancestral_seqs(&phylo.msa));
+/// # Ok(()) }
+/// ```
 pub fn block_borders_enforced_by_ancestral_seqs<AA: AncestralAlignment>(msa: &AA) -> bool {
     let blocks_of_ancestral = blocks_of_ancestral_alignment(msa);
     let blocks_of_leaves = blocks_of_alignment(msa);
