@@ -174,6 +174,7 @@ impl TKFModel for TKF92IndelModel {
             + (block_len as f64) * self.ln_r
     }
 
+    /// Returns [`blocks_of_ancestral_alignment`].
     fn get_blocks<AA: AncestralAlignment>(&self, msa: &AA) -> Vec<usize> {
         blocks_of_ancestral_alignment(msa)
     }

@@ -135,7 +135,8 @@ impl TKFModel for TKF91IndelModel {
         (block_len as f64) * ln_tree_event_factor
     }
 
-    /// Since TKF91 is a single-residue indel model, each position is its own block.
+    /// Since TKF91 is a single-residue indel model, each position is its own block, so the
+    /// returned vector is `[1, 2, ..., msa.len()]` (empty for an empty alignment).
     fn get_blocks<AA: AncestralAlignment>(&self, msa: &AA) -> Vec<usize> {
         (1..msa.len() + 1).collect()
     }
