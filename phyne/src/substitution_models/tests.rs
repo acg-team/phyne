@@ -228,6 +228,31 @@ fn dna_k80_invalid_inputs() {
 }
 
 #[cfg(test)]
+fn param_index_out_of_range_template<Q: QMatrix>(mut model: SubstModel<Q>) {
+    let err = model.set_param(Q::param_count(), 1.0).unwrap_err();
+    assert_matches!(
+        err,
+        Error::SubstitutionModel(SubstitutionModelError::ParameterCount { .. })
+    );
+}
+
+#[test]
+fn param_index_out_of_range_dna() {
+    param_index_out_of_range_template(SubstModel::<JC69>::default());
+    param_index_out_of_range_template(SubstModel::<K80>::default());
+    param_index_out_of_range_template(SubstModel::<TN93>::default());
+    param_index_out_of_range_template(SubstModel::<HKY>::default());
+    param_index_out_of_range_template(SubstModel::<GTR>::default());
+}
+
+#[test]
+fn param_index_out_of_range_protein() {
+    param_index_out_of_range_template(SubstModel::<WAG>::default());
+    param_index_out_of_range_template(SubstModel::<HIVB>::default());
+    param_index_out_of_range_template(SubstModel::<BLOSUM>::default());
+}
+
+#[cfg(test)]
 fn check_freq_convergence(p: ProbabilityMatrix, pi: &FreqVector, epsilon: f64) {
     assert_eq!(p.nrows(), pi.len());
     assert_eq!(p.ncols(), pi.len());
