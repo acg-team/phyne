@@ -146,7 +146,14 @@ pub fn read_newick_from_file(path: impl AsRef<Path>) -> Result<Vec<Tree>> {
     let newick = fs::read_to_string(&path)
         .map_err(|err| Error::Io(format!("failed to read newick file {path_str}: {err}")))?;
     info!("Read file successfully");
-    tree_parser::from_newick(&newick)
+    tree_parser::from_newick(&newick).map_err(|err| match err {
+        Error::TreeParsing(msg, pest) => Error::TreeParsing(
+            format!("failed to parse newick file {path_str}: {msg}"),
+            pest,
+        ),
+        Error::Tree(msg) => Error::Tree(format!("failed to parse newick file {path_str}: {msg}")),
+        err => err,
+    })
 }
 
 /// Writes newick trees to the given file path. Will return an error if the file already exists.
