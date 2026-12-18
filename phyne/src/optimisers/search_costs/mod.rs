@@ -7,17 +7,17 @@ use crate::Result;
 /// The valid range for a model parameter [min, max], inclusive.
 pub type ParamRange = RangeInclusive<f64>;
 /// Parameter is unbounded (i.e. can take any real value).
-pub static PARAM_RANGE_UNBOUNDED: ParamRange = f64::MIN..=f64::MAX;
+pub const PARAM_RANGE_UNBOUNDED: ParamRange = f64::MIN..=f64::MAX;
 /// Parameter is strictly positive (i.e. greater than zero).
-pub static PARAM_RANGE_POSITIVE: ParamRange = f64::EPSILON..=f64::MAX;
+pub const PARAM_RANGE_POSITIVE: ParamRange = f64::EPSILON..=f64::MAX;
 /// Parameter is non-negative (i.e. greater than or equal to zero).
-pub static PARAM_RANGE_NON_NEGATIVE: ParamRange = 0.0..=f64::MAX;
+pub const PARAM_RANGE_NON_NEGATIVE: ParamRange = 0.0..=f64::MAX;
 /// Parameter is in the unit interval [0, 1], inclusive.
-pub static PARAM_RANGE_UNIT_INTERVAL: ParamRange = 0.0..=1.0;
+pub const PARAM_RANGE_UNIT_INTERVAL: ParamRange = 0.0..=1.0;
 /// Parameter is in the unit interval (0, 1), exclusive.
-pub static PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE: ParamRange = f64::EPSILON..=1.0 - f64::EPSILON;
+pub const PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE: ParamRange = f64::EPSILON..=1.0 - f64::EPSILON;
 /// Dummy parameter range for models without parameters.
-pub static PARAM_RANGE_DUMMY: ParamRange = 0.0..=0.0;
+pub const PARAM_RANGE_DUMMY: ParamRange = 0.0..=0.0;
 
 /// A cost function that the tree optimisers can evaluate and update as the tree changes with a given alignment
 /// and evolutionary model.
