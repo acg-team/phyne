@@ -75,6 +75,17 @@ fn reading_malformed_newick() {
 }
 
 #[test]
+fn reading_newick_with_duplicate_leaf_ids() {
+    let input_path = "./data/tree_duplicate_leaf_ids.newick";
+    assert_matches!(
+        read_newick_from_file(input_path),
+        Err(Error::Tree(msg))
+            if msg.contains("duplicate leaf id")
+                && msg.matches(input_path).count() == 1
+    );
+}
+
+#[test]
 fn reading_invalid_utf8_fasta() {
     let temp_dir = tempdir().unwrap();
     let input_path = temp_dir.path().join("invalid_utf8.fasta");
