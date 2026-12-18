@@ -132,7 +132,7 @@ macro_rules! define_protein_model {
             }
 
             fn param_range(&self, _: usize) -> ParamRange {
-                PARAM_RANGE_DUMMY.clone()
+                PARAM_RANGE_DUMMY
             }
 
             fn set_param(&mut self, _: usize, _: f64) -> Result<()> {

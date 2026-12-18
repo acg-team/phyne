@@ -119,7 +119,7 @@ impl QMatrix for JC69 {
         bail!(SubstitutionModel, ParameterCount, "JC69", 0, 1)
     }
     fn param_range(&self, _: usize) -> ParamRange {
-        PARAM_RANGE_DUMMY.clone()
+        PARAM_RANGE_DUMMY
     }
     fn freqs(&self) -> &FreqVector {
         &self.freqs
@@ -220,7 +220,7 @@ impl QMatrix for K80 {
         Ok(())
     }
     fn param_range(&self, _: usize) -> ParamRange {
-        PARAM_RANGE_POSITIVE.clone()
+        PARAM_RANGE_POSITIVE
     }
     fn freqs(&self) -> &FreqVector {
         &self.freqs
@@ -343,7 +343,7 @@ impl QMatrix for HKY {
         Ok(())
     }
     fn param_range(&self, _: usize) -> ParamRange {
-        PARAM_RANGE_POSITIVE.clone()
+        PARAM_RANGE_POSITIVE
     }
     fn freqs(&self) -> &FreqVector {
         &self.freqs
@@ -476,7 +476,7 @@ impl QMatrix for TN93 {
         Ok(())
     }
     fn param_range(&self, _: usize) -> ParamRange {
-        PARAM_RANGE_POSITIVE.clone()
+        PARAM_RANGE_POSITIVE
     }
     fn freqs(&self) -> &FreqVector {
         &self.freqs
@@ -615,7 +615,7 @@ impl QMatrix for GTR {
         Ok(())
     }
     fn param_range(&self, _: usize) -> ParamRange {
-        PARAM_RANGE_POSITIVE.clone()
+        PARAM_RANGE_POSITIVE
     }
     fn freqs(&self) -> &FreqVector {
         &self.freqs

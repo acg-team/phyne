@@ -104,7 +104,7 @@ impl TKFModel for TKF92FixedIndelModel {
         match param {
             TKF92Parameters::Lambda => f64::EPSILON..=(self.mu() - f64::EPSILON),
             TKF92Parameters::Mu => (self.lambda() + f64::EPSILON)..=f64::MAX,
-            TKF92Parameters::R => PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE.clone(),
+            TKF92Parameters::R => PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE,
             _ => panic!("Invalid parameter index for TKF model: {param:?}"),
         }
     }

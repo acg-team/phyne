@@ -88,7 +88,7 @@ impl<Q: QMatrix> PIPModel<Q> {
     }
 
     fn param_range(&self, _: usize) -> ParamRange {
-        PARAM_RANGE_POSITIVE.clone()
+        PARAM_RANGE_POSITIVE
     }
 
     fn p(&self, time: f64) -> ProbabilityMatrix {
