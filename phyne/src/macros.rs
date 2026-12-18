@@ -166,9 +166,18 @@ macro_rules! bail {
     (Other, $err:expr) => {
         return Err($crate::Error::Other($err.into()))
     };
-    // Usage: bail!(SubstitutionModel, FrequencyCount, "DNA", 4, actual)
-    // Works for any `SubstitutionModelError` variant with fields `name`, `expected` and `actual`.
-    (SubstitutionModel, $kind:ident, $name:expr, $expected:expr, $actual:expr) => {
+    // Usage: bail!(SubstitutionModel, InvalidParameter, "DNA", 4, param_count)
+    // Works for any `SubstitutionModelError` variant with fields `name`, `index` and `param_count`.
+    (SubstitutionModel, InvalidParameter, $name:expr, $index:expr, $param_count:expr) => {
+        return Err($crate::Error::SubstitutionModel(
+            $crate::error::SubstitutionModelError::InvalidParameter {
+                name: $name.to_string(),
+                index: $index,
+                param_count: $param_count,
+            },
+        ))
+    };
+        (SubstitutionModel, $kind:ident, $name:expr, $expected:expr, $actual:expr) => {
         return Err($crate::Error::SubstitutionModel(
             $crate::error::SubstitutionModelError::$kind {
                 name: $name.to_string(),
