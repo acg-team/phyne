@@ -1,6 +1,8 @@
 use pest::error::Error as PestError;
 use thiserror::Error;
 
+use crate::optimisers::ParamRange;
+
 #[derive(Error, Debug)]
 pub enum Error {
     #[error("IO error: {0}")]
@@ -99,11 +101,11 @@ pub enum SubstitutionModelError {
     #[error("{name}: one or more rates provided are infinite")]
     InfiniteRate { name: String },
 
-    #[error("{name}: invalid parameter index, {index} is out of range 0..{param_count}")]
+    #[error("{name}: invalid parameter value, {value} is out of range {}..{}", range.start(), range.end())]
     InvalidParameter {
         name: String,
-        index: usize,
-        param_count: usize,
+        value: f64,
+        range: ParamRange,
     },
 }
 
