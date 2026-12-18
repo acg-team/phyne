@@ -161,7 +161,7 @@ macro_rules! define_protein_model {
                 write!(
                     f,
                     "{} with [pi = {:?}]",
-                    stringify!($name),
+                    Self::name(),
                     self.freqs().as_slice()
                 )
             }

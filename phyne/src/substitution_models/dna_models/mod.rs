@@ -82,14 +82,14 @@ impl QMatrixMaker for JC69 {
         validate_dna_frequencies(&freqs)?;
 
         if freqs != frequencies!(&EQUAL_FREQS) {
-            bail!(SubstitutionModel, UnequalFrequencies, "JC69");
+            bail!(SubstitutionModel, UnequalFrequencies, Self::name());
         }
 
         if !params.is_empty() {
             bail!(
                 SubstitutionModel,
                 ParameterCount,
-                "JC69",
+                Self::name(),
                 Self::param_count(),
                 params.len()
             );
@@ -127,7 +127,7 @@ impl QMatrix for JC69 {
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()> {
         validate_dna_frequencies(&freqs)?;
         if freqs != frequencies!(&EQUAL_FREQS) {
-            bail!(SubstitutionModel, UnequalFrequencies, "JC69");
+            bail!(SubstitutionModel, UnequalFrequencies, Self::name());
         }
         Ok(())
     }
@@ -141,7 +141,7 @@ impl QMatrix for JC69 {
 
 impl Display for JC69 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "JC69")
+        write!(f, "{}", Self::name())
     }
 }
 
@@ -171,15 +171,15 @@ impl QMatrixMaker for K80 {
         validate_dna_frequencies(&freqs)?;
 
         if freqs != frequencies!(&EQUAL_FREQS) {
-            bail!(SubstitutionModel, UnequalFrequencies, "K80");
+            bail!(SubstitutionModel, UnequalFrequencies, Self::name());
         }
 
-        let kappa = if params.len() != K80::param_count() {
+        let kappa = if params.len() != Self::param_count() {
             bail!(
                 SubstitutionModel,
                 ParameterCount,
-                "K80",
-                K80::param_count(),
+                Self::name(),
+                Self::param_count(),
                 params.len()
             );
         } else {
@@ -228,7 +228,7 @@ impl QMatrix for K80 {
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()> {
         validate_dna_frequencies(&freqs)?;
         if freqs != frequencies!(&EQUAL_FREQS) {
-            bail!(SubstitutionModel, UnequalFrequencies, "K80");
+            bail!(SubstitutionModel, UnequalFrequencies, Self::name());
         }
         Ok(())
     }
@@ -242,7 +242,7 @@ impl QMatrix for K80 {
 
 impl Display for K80 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "K80 with [kappa = {:.5}]", self.kappa[0])
+        write!(f, "{} with [kappa = {:.5}]", Self::name(), self.kappa[0])
     }
 }
 
@@ -297,12 +297,12 @@ impl QMatrixMaker for HKY {
         let freqs = frequencies!(freqs);
         validate_dna_frequencies(&freqs)?;
 
-        let kappa = if params.len() != HKY::param_count() {
+        let kappa = if params.len() != Self::param_count() {
             bail!(
                 SubstitutionModel,
                 ParameterCount,
-                "HKY",
-                HKY::param_count(),
+                Self::name(),
+                Self::param_count(),
                 params.len()
             );
         } else {
@@ -398,8 +398,10 @@ impl Display for HKY {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "HKY with [kappa = {:.5}, freqs = {}]",
-            self.kappa[0], self.freqs
+            "{} with [kappa = {:.5}, freqs = {}]",
+            Self::name(),
+            self.kappa[0],
+            self.freqs
         )
     }
 }
@@ -436,7 +438,7 @@ impl QMatrixMaker for TN93 {
             bail!(
                 SubstitutionModel,
                 ParameterCount,
-                "TN93",
+                Self::name(),
                 Self::param_count(),
                 params.len()
             );
@@ -537,8 +539,11 @@ impl Display for TN93 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "TN93 with [kappa1 = {:.5}, kappa2 = {:.5}, freqs = {}]",
-            self.params[0], self.params[1], self.freqs
+            "{} with [kappa1 = {:.5}, kappa2 = {:.5}, freqs = {}]",
+            Self::name(),
+            self.params[0],
+            self.params[1],
+            self.freqs
         )
     }
 }
@@ -575,7 +580,7 @@ impl QMatrixMaker for GTR {
             bail!(
                 SubstitutionModel,
                 ParameterCount,
-                "GTR",
+                Self::name(),
                 Self::param_count(),
                 params.len()
             );
@@ -681,7 +686,8 @@ impl Display for GTR {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "GTR with [rtc = {:.5}, rta = {:.5}, rtg = {:.5}, rca = {:.5}, rcg = {:.5}, rag = 1.0, freqs = {}]",
+            "{} with [rtc = {:.5}, rta = {:.5}, rtg = {:.5}, rca = {:.5}, rcg = {:.5}, rag = 1.0, freqs = {}]",
+            Self::name(),
             self.params[0], self.params[1], self.params[2],self.params[3],self.params[4], self.freqs
         )
     }
