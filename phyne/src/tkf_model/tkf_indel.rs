@@ -132,17 +132,17 @@ pub trait TKFModel: Clone + Display {
 /// This struct holds intermediate values for the computation of the ln likelihood
 /// of an ancestral alignment and tree under a TKF indel model, i.e., without substitutions.
 /// The intermediate values are needed for re-alignment, which is not implemented yet.
-/// See issue #150 https://github.com/acg-team/phyne/issues/150
+/// See issue #150 <https://github.com/acg-team/phyne/issues/150>
 #[derive(Clone, Debug)]
 pub(super) struct TKFIndelModelInfo {
     /// ln_node_event_factor[(node, block)] = the ln probability factor for the event
-    /// on the edge above <node> for the block with id <block>.
+    /// on the edge above `<node>` for the block with id `<block>`.
     /// See [`TKFIndelCost`] and
     /// [`TKFIndelCost::ln_event_factor`].
     pub(super) ln_node_event_factor: DMatrix<f64>,
     /// ln_subtree_event_factor[(node, block)] = the sum of the ln event probability factors
-    /// for all edges in the subtree rooted in <node> for the block with id <block>,
-    /// including the edge above <node>.
+    /// for all edges in the subtree rooted in `<node>` for the block with id `<block>`,
+    /// including the edge above `<node>`.
     /// See [`TKFIndelCost::set_node_values`].
     pub(super) ln_subtree_event_factor: DMatrix<f64>,
 
@@ -150,8 +150,8 @@ pub(super) struct TKFIndelModelInfo {
     /// insertion and the previous one was a deletion, 0 otherwise.
     /// See [`TKFIndelCost::eta_for_non_root`].
     pub(super) node_eta: DMatrix<f64>,
-    /// subtree_eta[(node, block)] = sum of node_eta for all nodes in the subtree rooted in <node>
-    /// for the block with id <block>. Since we only have one insertion per column, at most one
+    /// subtree_eta[(node, block)] = sum of node_eta for all nodes in the subtree rooted in `<node>`
+    /// for the block with id `<block>`. Since we only have one insertion per column, at most one
     /// node in the subtree can contribute to this sum.
     pub(super) subtree_eta: DMatrix<f64>,
 
@@ -178,11 +178,11 @@ pub(super) struct TKFIndelModelInfo {
     /// See [`get_block_lengths`].
     pub(super) block_lengths: Vec<usize>,
 
-    /// previous_event_deletion[node] = true if the last event was a deletion for a that <node>.
+    /// previous_event_deletion[node] = true if the last event was a deletion for a that `<node>`.
     /// See [`TKFIndelCost::determine_event`].
     pub(super) previous_event_deletion: FixedBitSet,
 
-    /// valid[node] = true if the intermediate values for that <node> are valid.
+    /// valid[node] = true if the intermediate values for that `<node>` are valid.
     pub(super) valid: FixedBitSet,
     /// valid_for_reestimation[node] = true if the intermediate values can be used for re-estimation.
     /// Since for re-estimation we don't need the subtree values for the internal nodes except the

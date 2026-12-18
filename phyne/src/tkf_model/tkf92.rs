@@ -70,7 +70,7 @@ const TKF92_INTERNAL_PARAM_COUNT: usize = 5;
 /// fragment extension probability `r`, with `0 < lambda < mu` and `0 < r < 1`.
 /// The model integrates over all possible fragmentations consistent with the alignment.
 ///
-/// See original paper: https://doi.org/10.1007/BF00163848
+/// See original paper: <https://doi.org/10.1007/BF00163848>
 #[derive(Clone, Debug, PartialEq)]
 pub struct TKF92IndelModel {
     params: Vec<f64>,

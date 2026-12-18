@@ -56,7 +56,7 @@ const TKF91_INTERNAL_PARAM_COUNT: usize = 4;
 /// with `0 < lambda < mu`. Each position is its own block, since insertions and deletions
 /// involve single characters only.
 ///
-/// See original paper: https://doi.org/10.1007/BF02193625
+/// See original paper: <https://doi.org/10.1007/BF02193625>
 #[derive(Clone, Debug, PartialEq)]
 pub struct TKF91IndelModel {
     params: Vec<f64>,
