@@ -99,9 +99,13 @@ pub(super) enum Event {
 
 /// Trait for TKF indel models (i.e., [TKF91IndelModel](`crate::tkf_model::TKF91IndelModel`),
 /// [TKF92IndelModel](`crate::tkf_model::TKF92IndelModel`)).
+///
+/// Uses the [global fragments interpretation](`crate::tkf_model#global-fragmentation-interpretation`).
 #[allow(clippy::upper_case_acronyms)]
 pub trait TKFModel: Clone + Display {
+    /// Returns the insertion rate `lambda` of the model.
     fn lambda(&self) -> f64;
+    /// Returns the deletion rate `mu` of the model.
     fn mu(&self) -> f64;
     /// Returns the factor corresponding to an insertion event at the root.
     fn ln_insertion_factor_at_root(&self) -> f64;
@@ -217,10 +221,15 @@ impl TKFIndelModelInfo {
 
 /// Computes the ln likelihood of an [ancestral alignment](`AncestralAlignment`)
 /// given a tree under a [TKF](`TKFModel`) indel model, i.e., without substitutions.
+///
+/// Uses the [global fragments interpretation](`crate::tkf_model#global-fragmentation-interpretation`).
 #[derive(Debug)]
 pub struct TKFIndelCost<T: TKFModel, AA: AncestralAlignment> {
+    /// The TKF indel model under which the likelihood is computed.
     pub(super) model: T,
+    /// The ancestral alignment and tree for which the likelihood is computed.
     pub(super) phylo: PhyloInfo<AA>,
+    /// Intermediate values cached for the likelihood computation and re-estimation.
     pub(super) model_info: RefCell<TKFIndelModelInfo>,
 }
 
@@ -517,10 +526,13 @@ pub struct TKFIndelCostBuilder<T: TKFModel, AA: AncestralAlignment> {
 }
 
 impl<T: TKFModel, AA: AncestralAlignment> TKFIndelCostBuilder<T, AA> {
+    /// Creates a new [`TKFIndelCostBuilder`] for the given TKF indel model and ancestral
+    /// alignment with its tree.
     pub fn new(model: T, phylo: PhyloInfo<AA>) -> Self {
         Self { model, phylo }
     }
 
+    /// Builds the [`TKFIndelCost`] from the provided TKF indel model and ancestral alignment.
     pub fn build(self) -> TKFIndelCost<T, AA> {
         let info = TKFIndelModelInfo::new(&self.model, &self.phylo);
         TKFIndelCost {

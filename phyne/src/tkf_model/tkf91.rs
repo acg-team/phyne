@@ -50,6 +50,13 @@ enum TKF91SearchParameters {
 /// and [derived parameters](`TKF91SearchParameters`).
 const TKF91_INTERNAL_PARAM_COUNT: usize = 4;
 
+/// TKF91 indel model, where each character is treated as an independent link.
+///
+/// The model has two parameters: insertion rate `lambda` and deletion rate `mu`,
+/// with `0 < lambda < mu`. Each position is its own block, since insertions and deletions
+/// involve single characters only.
+///
+/// See original paper: https://doi.org/10.1007/BF02193625
 #[derive(Clone, Debug, PartialEq)]
 pub struct TKF91IndelModel {
     params: Vec<f64>,

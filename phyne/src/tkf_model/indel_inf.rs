@@ -17,7 +17,9 @@ use crate::Result;
 /// Options for whether to optimise the [`indel model`](TKFModel) parameters during the
 /// [`TKFIndelInf`] inference process.
 pub enum IndelInfParamOpt {
+    /// Optimise the indel model parameters during the inference process.
     Enabled,
+    /// Keep the indel model parameters fixed during the inference process.
     Disabled,
 }
 
@@ -134,7 +136,10 @@ where
     T: TKFModel,
     AA: AncestralAlignment,
 {
+    /// The ancestral alignment with the inferred homology paths and the associated tree.
     pub phylo: PhyloInfo<AA>,
+    /// The TKF indel model that was used (and possibly optimised) during inference, see
+    /// [`IndelInfParamOpt`].
     pub model: T,
 }
 
