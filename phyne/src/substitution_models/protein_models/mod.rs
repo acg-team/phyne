@@ -109,6 +109,9 @@ macro_rules! define_protein_model {
         }
 
         impl QMatrix for $name {
+            fn name() -> &'static str {
+                stringify!($name)
+            }
             fn q(&self) -> &RateMatrix {
                 &self.q
             }

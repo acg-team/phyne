@@ -35,6 +35,7 @@ pub trait QMatrixMaker {
 }
 
 pub trait QMatrix: Debug + Clone + Display {
+    fn name() -> &'static str;
     fn q(&self) -> &RateMatrix;
     fn rate(&self, i: u8, j: u8) -> f64;
     fn params(&self) -> &[f64];

@@ -100,6 +100,9 @@ impl QMatrixMaker for JC69 {
 }
 
 impl QMatrix for JC69 {
+    fn name() -> &'static str {
+        "JC69"
+    }
     fn q(&self) -> &RateMatrix {
         &self.q
     }
@@ -195,6 +198,9 @@ impl QMatrixMaker for K80 {
 }
 
 impl QMatrix for K80 {
+    fn name() -> &'static str {
+        "K80"
+    }
     fn q(&self) -> &RateMatrix {
         &self.q
     }
@@ -315,6 +321,9 @@ impl QMatrixMaker for HKY {
 }
 
 impl QMatrix for HKY {
+    fn name() -> &'static str {
+        "HKY"
+    }
     fn q(&self) -> &RateMatrix {
         &self.q
     }
@@ -445,6 +454,9 @@ impl QMatrixMaker for TN93 {
 }
 
 impl QMatrix for TN93 {
+    fn name() -> &'static str {
+        "TN93"
+    }
     fn q(&self) -> &RateMatrix {
         &self.q
     }
@@ -581,6 +593,9 @@ impl QMatrixMaker for GTR {
 }
 
 impl QMatrix for GTR {
+    fn name() -> &'static str {
+        "GTR"
+    }
     fn q(&self) -> &RateMatrix {
         &self.q
     }
