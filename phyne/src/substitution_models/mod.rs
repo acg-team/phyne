@@ -82,7 +82,7 @@ impl<Q: QMatrix + QMatrixMaker> SubstModel<Q> {
 }
 
 impl<Q: QMatrix> SubstModel<Q> {
-    fn p(&self, time: f64) -> ProbabilityMatrix {
+    pub(crate) fn p(&self, time: f64) -> ProbabilityMatrix {
         // If time > 1e10f64 the matrix exponentiation breaks and stops converging, but before it breaks
         // starting with 1e5f64 it converges to the same result.
         if time > MAX_BLEN {
