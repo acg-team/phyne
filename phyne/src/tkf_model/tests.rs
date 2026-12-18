@@ -545,8 +545,7 @@ fn tkf91_param_range() {
     }
     for subst_param_idx in tkf_cost.indel_cost.param_count()..tkf_cost.param_count() {
         let subst_range = tkf_cost.param_range(subst_param_idx);
-        let true_subst_range = PARAM_RANGE_POSITIVE;
-        assert_eq!(subst_range, true_subst_range);
+        assert_eq!(subst_range, PARAM_RANGE_POSITIVE);
     }
 }
 
@@ -570,8 +569,7 @@ fn tkf92_param_range() {
     }
     for subst_param_idx in tkf_cost.indel_cost.param_count()..tkf_cost.param_count() {
         let subst_range = tkf_cost.param_range(subst_param_idx);
-        let true_subst_range = PARAM_RANGE_POSITIVE;
-        assert_eq!(subst_range, true_subst_range);
+        assert_eq!(subst_range, PARAM_RANGE_POSITIVE);
     }
 }
 
@@ -583,13 +581,13 @@ fn tkf92_fixed_param_range() {
             .build()
             .unwrap();
     let lambda_range = tkf_cost.param_range(usize::from(TKF92Parameters::Lambda));
-    let true_lambda_range = (f64::EPSILON, 2.0 - f64::EPSILON);
+    let true_lambda_range = f64::EPSILON..=(2.0 - f64::EPSILON);
     assert_eq!(lambda_range, true_lambda_range);
     let mu_range = tkf_cost.param_range(usize::from(TKF92Parameters::Mu));
-    let true_mu_range = (1.0 + f64::EPSILON, f64::MAX);
+    let true_mu_range = (1.0 + f64::EPSILON)..=f64::MAX;
     assert_eq!(mu_range, true_mu_range);
     let r_range = tkf_cost.param_range(usize::from(TKF92Parameters::R));
-    let true_r_range = PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE;
+    let true_r_range = PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE.clone();
     assert_eq!(r_range, true_r_range);
 }
 

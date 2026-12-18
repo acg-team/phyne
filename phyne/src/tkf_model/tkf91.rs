@@ -160,10 +160,10 @@ impl TKFModel for TKF91IndelModel {
     fn param_range(&self, idx: usize) -> ParamRange {
         let param = TKF91SearchParameters::from_primitive(idx);
         match param {
-            TKF91SearchParameters::Lambda => (f64::EPSILON, self.mu() - f64::EPSILON),
-            TKF91SearchParameters::Mu => (self.lambda() + f64::EPSILON, f64::MAX),
-            TKF91SearchParameters::Ratio => (f64::EPSILON, 1.0 - f64::EPSILON),
-            TKF91SearchParameters::Rate => (f64::EPSILON, f64::MAX),
+            TKF91SearchParameters::Lambda => f64::EPSILON..=(self.mu() - f64::EPSILON),
+            TKF91SearchParameters::Mu => (self.lambda() + f64::EPSILON)..=f64::MAX,
+            TKF91SearchParameters::Ratio => f64::EPSILON..=(1.0 - f64::EPSILON),
+            TKF91SearchParameters::Rate => f64::EPSILON..=f64::MAX,
             _ => panic!("Invalid parameter index for TKF model: {param:?}"),
         }
     }

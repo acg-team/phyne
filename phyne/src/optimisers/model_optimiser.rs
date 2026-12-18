@@ -134,8 +134,8 @@ impl<C: ModelSearchCost + Display + Clone> ModelOptimiser<C> {
             param,
         };
         let range = self.c.param_range(param);
-        let min = range.0;
-        let max = range.1.min(start_value * 100.0);
+        let min = *range.start();
+        let max = (*range.end()).min(start_value * 100.0);
         debug_assert!(min <= start_value && start_value <= max);
         let gss = BrentOpt::new(min, max);
         let res = Executor::new(optimiser, gss)

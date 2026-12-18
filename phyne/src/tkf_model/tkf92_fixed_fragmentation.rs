@@ -102,9 +102,9 @@ impl TKFModel for TKF92FixedIndelModel {
     fn param_range(&self, idx: usize) -> ParamRange {
         let param = TKF92Parameters::from_primitive(idx);
         match param {
-            TKF92Parameters::Lambda => (f64::EPSILON, self.mu() - f64::EPSILON),
-            TKF92Parameters::Mu => (self.lambda() + f64::EPSILON, f64::MAX),
-            TKF92Parameters::R => PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE,
+            TKF92Parameters::Lambda => f64::EPSILON..=(self.mu() - f64::EPSILON),
+            TKF92Parameters::Mu => (self.lambda() + f64::EPSILON)..=f64::MAX,
+            TKF92Parameters::R => PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE.clone(),
             _ => panic!("Invalid parameter index for TKF model: {param:?}"),
         }
     }

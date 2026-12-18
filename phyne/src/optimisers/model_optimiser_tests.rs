@@ -651,7 +651,7 @@ fn tkf_model_opti_template<C: ModelSearchCost + Clone + Display>(c: C) {
     for param in 0..c.param_count() {
         assert_ne!(c.param(param), o.cost.param(param));
         let valid_range = o.cost.param_range(param);
-        assert!(valid_range.0 <= o.cost.param(param) && o.cost.param(param) <= valid_range.1);
+        assert!(valid_range.contains(&o.cost.param(param)));
     }
 
     let o = ModelOptimiser::new(o.cost.clone(), FrequencyOptimisation::Empirical)
@@ -664,7 +664,7 @@ fn tkf_model_opti_template<C: ModelSearchCost + Clone + Display>(c: C) {
     for param in 0..c.param_count() {
         assert_ne!(c.param(param), o.cost.param(param));
         let valid_range = o.cost.param_range(param);
-        assert!(valid_range.0 <= o.cost.param(param) && o.cost.param(param) <= valid_range.1);
+        assert!(valid_range.contains(&o.cost.param(param)));
     }
 }
 
