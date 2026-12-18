@@ -88,7 +88,23 @@ fn setup_info_missing_sequence_file() {
     let fldr = Path::new("./data");
     let seq_file = fldr.join("sequences_DNA_nonexistent.fasta");
     let error = PIB::with_attrs(&seq_file, fldr.join("tree_diff_branch_lengths_1.newick")).build();
-    assert_matches!(error, Err(Error::Other(msg)) if msg.to_string().contains(&format!("Failed to read fasta from {:?}", seq_file)));
+    assert_matches!(
+        error,
+        Err(Error::Other(msg))
+            if msg.to_string().contains(&format!("Failed to read fasta from {:?}", seq_file))
+                && msg.to_string().matches(seq_file.to_str().unwrap()).count() == 1
+    );
+}
+
+#[test]
+fn setup_info_missing_tree_file() {
+    let fldr = Path::new("./data");
+    let tree_file = fldr.join("tree_nonexistent.newick");
+    let error = PIB::with_attrs(fldr.join("sequences_DNA1.fasta"), &tree_file).build();
+    assert_matches!(
+        error,
+        Err(Error::Io(msg)) if msg.matches(tree_file.to_str().unwrap()).count() == 1
+    );
 }
 
 #[test]
@@ -96,7 +112,12 @@ fn setup_info_empty_sequence_file() {
     let fldr = Path::new("./data");
     let seq_file = fldr.join("sequences_empty.fasta");
     let error = PIB::with_attrs(&seq_file, fldr.join("tree_diff_branch_lengths_1.newick")).build();
-    assert_matches!(error, Err(Error::Io(msg)) if msg.contains(&format!("no sequences found in file {}", seq_file.display())));
+    assert_matches!(
+        error,
+        Err(Error::Io(msg))
+            if msg.contains(&format!("no sequences found in file {}", seq_file.display()))
+                && msg.matches(seq_file.to_str().unwrap()).count() == 1
+    );
 }
 
 #[test]
@@ -113,12 +134,14 @@ fn setup_info_empty_tree_file() {
 #[test]
 fn setup_info_malformed_tree_file() {
     let fldr = Path::new("./data");
-    let error = PIB::with_attrs(
-        fldr.join("sequences_DNA2_unaligned.fasta"),
-        fldr.join("tree_malformed.newick"),
-    )
-    .build();
-    assert_matches!(error, Err(Error::TreeParsing(msg, _)) if msg.contains("malformed newick string"));
+    let tree_file = fldr.join("tree_malformed.newick");
+    let error = PIB::with_attrs(fldr.join("sequences_DNA2_unaligned.fasta"), &tree_file).build();
+    assert_matches!(
+        error,
+        Err(Error::TreeParsing(msg, _))
+            if msg.contains("malformed newick string")
+                && msg.matches(tree_file.to_str().unwrap()).count() == 1
+    );
 }
 
 #[test]
