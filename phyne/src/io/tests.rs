@@ -50,9 +50,7 @@ fn reading_nonexistent_fasta() {
     let missing_path = "./data/sequences_nonexistent.fasta";
     assert_matches!(
         read_sequences(missing_path),
-        Err(Error::Other(msg))
-            if msg.to_string().contains(missing_path)
-                && msg.to_string().matches(missing_path).count() == 1
+        Err(Error::Other(msg)) if msg.to_string().matches(missing_path).count() == 1
     );
 }
 
@@ -94,9 +92,7 @@ fn reading_invalid_utf8_fasta() {
     let res = read_sequences(input_path);
     assert_matches!(
         res,
-        Err(Error::Other(msg))
-            if msg.to_string().contains(input_path)
-                && msg.to_string().matches(input_path).count() == 1
+        Err(Error::Other(msg)) if msg.to_string().matches(input_path).count() == 1
     );
 }
 
