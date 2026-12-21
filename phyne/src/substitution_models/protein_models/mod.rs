@@ -136,7 +136,7 @@ macro_rules! define_protein_model {
             }
 
             fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
-                self.validate_param(param, value)
+                Self::validate_param(param, value)
             }
 
             fn params(&self) -> &[f64] {

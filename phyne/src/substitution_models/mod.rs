@@ -43,7 +43,7 @@ pub trait QMatrix: Debug + Clone + Display {
     fn param(&self, param: usize) -> f64 {
         self.params()[param]
     }
-    fn validate_param(&self, param: usize, value: f64) -> Result<()> {
+    fn validate_param(param: usize, value: f64) -> Result<()> {
         if param >= Self::param_count() {
             bail!(
                 SubstitutionModel,

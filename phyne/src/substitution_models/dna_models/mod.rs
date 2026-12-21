@@ -116,7 +116,7 @@ impl QMatrix for JC69 {
         &[]
     }
     fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
-        self.validate_param(param, value)
+        Self::validate_param(param, value)
     }
     fn param_range(_: usize) -> ParamRange {
         PARAM_RANGE_DUMMY
@@ -214,7 +214,7 @@ impl QMatrix for K80 {
         &self.kappa
     }
     fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
-        self.validate_param(param, value)?;
+        Self::validate_param(param, value)?;
         self.kappa[0] = value;
         k80_q(&mut self.q, value);
         Ok(())
@@ -337,7 +337,7 @@ impl QMatrix for HKY {
         &self.kappa
     }
     fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
-        self.validate_param(param, value)?;
+        Self::validate_param(param, value)?;
         self.kappa[param] = value;
         hky_q(&mut self.q, &self.freqs, self.kappa[0]);
         Ok(())
@@ -472,7 +472,7 @@ impl QMatrix for TN93 {
         &self.params
     }
     fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
-        self.validate_param(param, value)?;
+        Self::validate_param(param, value)?;
         self.params[param] = value;
         tn93_q(&mut self.q, &self.freqs, &self.params);
         Ok(())
@@ -614,7 +614,7 @@ impl QMatrix for GTR {
         &self.params
     }
     fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
-        self.validate_param(param, value)?;
+        Self::validate_param(param, value)?;
         self.params[param] = value;
         gtr_q(&mut self.q, &self.freqs, &self.params);
         Ok(())
