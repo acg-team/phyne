@@ -13,7 +13,7 @@ use crate::alignment::{Alignment, Mapping};
 use crate::evolutionary_models::{FreqVector, ProbabilityMatrix, RateMatrix};
 use crate::optimisers::{ModelSearchCost, ParamRange, TreeSearchCost, PARAM_RANGE_POSITIVE};
 use crate::phylo_info::PhyloInfo;
-use crate::substitution_models::{QMatrix, QMatrixMaker};
+use crate::substitution_models::QMatrix;
 use crate::tree::{
     NodeIdx::{self, Internal as Int, Leaf},
     Tree,
@@ -151,7 +151,7 @@ impl<Q: QMatrix + Default> PIPModel<Q> {
     }
 }
 
-impl<Q: QMatrix + QMatrixMaker> PIPModel<Q> {
+impl<Q: QMatrix> PIPModel<Q> {
     pub fn new(frequencies: &[f64], params: &[f64]) -> Result<Self>
     where
         Self: Sized,

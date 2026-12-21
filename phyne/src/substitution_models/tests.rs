@@ -17,7 +17,7 @@ use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
 use crate::substitution_models::{
     dna_models::{GTR, HKY, JC69, K80, TN93},
     protein_models::{BLOSUM, HIVB, WAG},
-    QMatrix, QMatrixMaker, SubstModel, SubstitutionCostBuilder as SCB, FREQUENCY_EPSILON,
+    QMatrix, SubstModel, SubstitutionCostBuilder as SCB, FREQUENCY_EPSILON,
 };
 use crate::{frequencies, record_wo_desc as record, tree, Error, SubstitutionModelError};
 
@@ -1410,7 +1410,7 @@ fn dirty_branch_costs_match() {
 }
 
 #[cfg(test)]
-fn modify_model_params_costs_match_template<Q: QMatrix + QMatrixMaker>(model: SubstModel<Q>) {
+fn modify_model_params_costs_match_template<Q: QMatrix>(model: SubstModel<Q>) {
     let info = setup_test_info(Q::alphabet());
 
     let mut c = SCB::new(model.clone(), info.clone()).build().unwrap();
@@ -1443,10 +1443,7 @@ fn modify_model_params_costs_match() {
 }
 
 #[cfg(test)]
-fn modify_model_freqs_costs_match_template<Q: QMatrix + QMatrixMaker>(
-    model: SubstModel<Q>,
-    freqs: FreqVector,
-) {
+fn modify_model_freqs_costs_match_template<Q: QMatrix>(model: SubstModel<Q>, freqs: FreqVector) {
     let info = setup_test_info(Q::alphabet());
 
     let mut c = SCB::new(model.clone(), info.clone()).build().unwrap();
@@ -1482,7 +1479,7 @@ fn modify_model_freqs_costs_match() {
 }
 
 #[cfg(test)]
-fn degenerate_freqs_template<Q: QMatrix + QMatrixMaker>(params: &[f64]) {
+fn degenerate_freqs_template<Q: QMatrix>(params: &[f64]) {
     let n = Q::alphabet().len();
     for i in 0..n {
         let mut degenerate_freqs = vec![0.0; n];
@@ -1511,7 +1508,7 @@ fn dna_degenerate_freqs() {
 }
 
 #[cfg(test)]
-fn degenerate_freqs_w_precision_template<Q: QMatrix + QMatrixMaker>(params: &[f64]) {
+fn degenerate_freqs_w_precision_template<Q: QMatrix>(params: &[f64]) {
     let n = Q::alphabet().len();
     for i in 0..n {
         let mut degenerate_freqs = vec![0.0; n];
@@ -1541,7 +1538,7 @@ fn dna_degenerate_freqs_w_precision() {
 }
 
 #[cfg(test)]
-fn almost_degenerate_freqs_template<Q: QMatrix + QMatrixMaker>(params: &[f64]) {
+fn almost_degenerate_freqs_template<Q: QMatrix>(params: &[f64]) {
     let n = Q::alphabet().len();
     for i in 0..n {
         let mut almost_degenerate_freqs = vec![f64::EPSILON; n];
@@ -1569,7 +1566,7 @@ fn almost_degenerate_protein_frequencies() {
 }
 
 #[cfg(test)]
-fn equal_freqs_template<Q: QMatrix + QMatrixMaker>(params: &[f64]) {
+fn equal_freqs_template<Q: QMatrix>(params: &[f64]) {
     let n = Q::alphabet().len();
     let equal_freqs = vec![1.0 / n as f64; n];
     assert!(SubstModel::<Q>::new(&equal_freqs, params).is_ok());

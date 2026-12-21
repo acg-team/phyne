@@ -8,9 +8,7 @@ use crate::optimisers::{
     rooted_nni, ModelSearchCost, PARAM_RANGE_POSITIVE, PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE,
 };
 use crate::phylo_info::PhyloInfo;
-use crate::substitution_models::{
-    QMatrix, QMatrixMaker, SubstModel, SubstitutionCostBuilder as SCB,
-};
+use crate::substitution_models::{QMatrix, SubstModel, SubstitutionCostBuilder as SCB};
 use crate::substitution_models::{BLOSUM, GTR, HIVB, HKY, JC69, K80, TN93, WAG};
 use crate::tkf_model::tkf92::TKF92IndelModel;
 use crate::tkf_model::tkf92_fixed_fragmentation::TKF92FixedIndelModel;
@@ -878,7 +876,7 @@ fn tkf_indel_history_doesnt_change_felsenstein() {
 }
 
 #[cfg(test)]
-fn modify_tkf92_subst_params_costs_match_template<Q: QMatrix + QMatrixMaker + Default>() {
+fn modify_tkf92_subst_params_costs_match_template<Q: QMatrix + Default>() {
     let phylo = setup_test_phylo(Q::alphabet());
     let subst_changed_param = 0.5;
     let subst_model = SubstModel::<Q>::default();

@@ -14,9 +14,7 @@ use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
 use crate::pip_model::{
     PIPCost, PIPCostBuilder as PIPB, PIPIndels, PIPModel, PIPModelInfo, PIP_PARAM_N,
 };
-use crate::substitution_models::{
-    dna_models::*, protein_models::*, QMatrix, QMatrixMaker, SubstModel,
-};
+use crate::substitution_models::{dna_models::*, protein_models::*, QMatrix, SubstModel};
 use crate::{frequencies, record_wo_desc as record, tree};
 
 const UNNORMALIZED_PIP_HKY_Q: [f64; 25] = [
@@ -899,7 +897,7 @@ fn setup_test_pip_cost<Q: QMatrix>(model: PIPModel<Q>) -> PIPCost<Q, MSA> {
 }
 
 #[cfg(test)]
-fn dirty_tree_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(model: PIPModel<Q>) {
+fn dirty_tree_costs_match_template<Q: QMatrix + Default>(model: PIPModel<Q>) {
     use crate::optimisers::TreeSearchCost;
 
     let mut c = setup_test_pip_cost::<Q>(model.clone());
@@ -982,9 +980,7 @@ fn dirty_branch_costs_match() {
 }
 
 #[cfg(test)]
-fn modify_model_params_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(
-    model: PIPModel<Q>,
-) {
+fn modify_model_params_costs_match_template<Q: QMatrix + Default>(model: PIPModel<Q>) {
     let mut c = setup_test_pip_cost(model.clone());
     let logl = c.cost();
 
@@ -1018,7 +1014,7 @@ fn modify_model_params_costs_match() {
 }
 
 #[cfg(test)]
-fn modify_model_freqs_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(
+fn modify_model_freqs_costs_match_template<Q: QMatrix + Default>(
     model: PIPModel<Q>,
     freqs: &[f64],
 ) {
@@ -1058,7 +1054,7 @@ fn modify_model_freqs_costs_match() {
 }
 
 #[cfg(test)]
-fn incorrect_model_freqs_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(
+fn incorrect_model_freqs_costs_match_template<Q: QMatrix + Default>(
     model: PIPModel<Q>,
     freqs: &[f64],
 ) {
@@ -1168,7 +1164,7 @@ fn pip_default_subst_too_many_params_protein() {
 }
 
 #[cfg(test)]
-fn pip_too_few_params_template<Q: QMatrix + QMatrixMaker>(params: &[f64]) {
+fn pip_too_few_params_template<Q: QMatrix>(params: &[f64]) {
     match PIPModel::<Q>::new(
         &vec![1.0 / Q::alphabet().len() as f64; Q::alphabet().len()],
         params,
@@ -1243,7 +1239,7 @@ fn pip_default_subst_too_few_params_protein() {
 }
 
 #[cfg(test)]
-fn correct_parameter_number<Q: QMatrix + QMatrixMaker + Default>(model: PIPModel<Q>) {
+fn correct_parameter_number<Q: QMatrix + Default>(model: PIPModel<Q>) {
     assert_eq!(model.params.len(), PIPModel::<Q>::param_count());
     assert_eq!(model.params.len(), Q::param_count() + PIP_PARAM_N);
 }

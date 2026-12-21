@@ -95,7 +95,7 @@ impl<Q: QMatrix + Display> Display for SubstModel<Q> {
     }
 }
 
-impl<Q: QMatrix + QMatrixMaker> SubstModel<Q> {
+impl<Q: QMatrix> SubstModel<Q> {
     pub fn new(frequencies: &[f64], params: &[f64]) -> Result<Self>
     where
         Self: Sized,
