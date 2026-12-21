@@ -821,29 +821,6 @@ mod tests {
         );
     }
 
-    fn assert_dna_negative_rate_error(error: Error) {
-        assert_matches!(
-            error,
-            Error::SubstitutionModel(SubstitutionModelError::InvalidParameter { .. })
-        );
-    }
-
-    #[test]
-    fn dna_create_negative_rates_values() {
-        assert_dna_negative_rate_error(K80::new(&EQUAL_FREQS, &[-0.1]).unwrap_err());
-        assert_dna_negative_rate_error(HKY::new(&EQUAL_FREQS, &[-0.1]).unwrap_err());
-        assert_dna_negative_rate_error(TN93::new(&EQUAL_FREQS, &[-0.1; TN93_PARAM_N]).unwrap_err());
-        assert_dna_negative_rate_error(GTR::new(&EQUAL_FREQS, &[-0.1; GTR_PARAM_N]).unwrap_err());
-    }
-
-    #[test]
-    fn dna_set_negative_param() {
-        assert_dna_negative_rate_error(K80::default().set_param(0, -1.0).unwrap_err());
-        assert_dna_negative_rate_error(HKY::default().set_param(0, -1.0).unwrap_err());
-        assert_dna_negative_rate_error(TN93::default().set_param(0, -1.0).unwrap_err());
-        assert_dna_negative_rate_error(GTR::default().set_param(0, -1.0).unwrap_err());
-    }
-
     #[test]
     fn gtr_extreme_rates_finite_q() {
         let model = GTR::new(
@@ -864,5 +841,50 @@ mod tests {
         .unwrap();
         // is_finite also ensures that the values are not NaN
         assert!(model.q().iter().all(|&x| x.is_finite()));
+    }
+
+    fn assert_dna_negative_rate_error<Q: QMatrix>(error: Error) {
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(
+                SubstitutionModelError::InvalidParameter {
+                ref name,
+                index,
+                value,
+                range,
+            }) if name == Q::name() && index < Q::param_count() && value <= 0.0 && !range.contains(&value)
+        );
+    }
+
+    fn all_parameter_setters_fail_on_negative_rates<Q: QMatrix + Default>() {
+        for i in 0..Q::param_count() {
+            let error = Q::default().set_param(i, -1.0).unwrap_err();
+            assert_dna_negative_rate_error::<Q>(error);
+        }
+    }
+
+    #[test]
+    fn dna_set_negative_param_fails() {
+        all_parameter_setters_fail_on_negative_rates::<K80>();
+        all_parameter_setters_fail_on_negative_rates::<HKY>();
+        all_parameter_setters_fail_on_negative_rates::<TN93>();
+        all_parameter_setters_fail_on_negative_rates::<GTR>();
+    }
+
+    fn model_creation_fails_on_negative_rates<Q: QMatrix>() {
+        for i in 0..Q::param_count() {
+            let mut params = vec![0.1; Q::param_count()];
+            params[i] = -0.1;
+            let error = Q::new(&EQUAL_FREQS, &params).unwrap_err();
+            assert_dna_negative_rate_error::<Q>(error);
+        }
+    }
+
+    #[test]
+    fn dna_model_creation_fails_on_negative_rates() {
+        model_creation_fails_on_negative_rates::<K80>();
+        model_creation_fails_on_negative_rates::<HKY>();
+        model_creation_fails_on_negative_rates::<TN93>();
+        model_creation_fails_on_negative_rates::<GTR>();
     }
 }
