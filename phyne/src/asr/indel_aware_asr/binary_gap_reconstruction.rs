@@ -1,18 +1,17 @@
 use std::collections::BTreeSet;
 
 use fixedbitset::FixedBitSet;
-use nalgebra::DMatrix;
+use nalgebra::{DMatrix, Vector2};
 
 use crate::alignment::{Alignment, AncestralAlignment, Mapping, Sequences};
 use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
 use crate::{bail, Result};
-use bio::io::fasta::Record;
 
 use crate::alphabets::{AMB_CHAR, GAP};
 use crate::asr::indel_aware_asr::marginal;
 use crate::asr::AncestralSequenceReconstruction;
-use crate::{aligned_seq, record};
+use crate::record;
 
 /// Fixed rates per unit of tree branch length. State 0 = gap event absent;
 /// state 1 = gap event present. These are rates of binary gap-event evolution,
@@ -87,9 +86,7 @@ impl IndelModel {
         for leaf in tree.leaves() {
             let idx = usize::from(leaf.idx);
             for (event_idx, &event) in events.iter().enumerate() {
-                observations[idx]
-                    .column_mut(event_idx)
-                    .copy_from_slice(&event_encoding(&runs[idx], event));
+                observations[idx].set_column(event_idx, &event_encoding(&runs[idx], event));
             }
         }
         let mut transitions = vec![DMatrix::zeros(0, 0); tree.len()];
@@ -176,21 +173,29 @@ fn gap_runs(present: &Mapping) -> Vec<GapEvent> {
     runs
 }
 
-// Simple indel coding: exact run = present; a different, longer run covering
-// the event = unknown/inapplicable; otherwise the particular event is absent.
-// Partially overlapping runs remain different, observed binary events.
-fn event_encoding(runs: &[GapEvent], event: GapEvent) -> [f64; 2] {
+/// Encodes the observation of a gap event in a leaf according to simple indel coding.
+///
+/// Returns the conditional likelihoods for the absent and present states,
+/// respectively:
+/// - `[0.0, 1.0]`: an observed gap run exactly matches the event.
+/// - `[1.0, 1.0]`: a longer gap run fully encloses the event, making its
+///   presence or absence indistinguishable.
+/// - `[1.0, 0.0]`: the event is absent.
+///
+/// Partially overlapping gap runs are treated as distinct events.
+/// Assumes that `runs` contains maximal, non-overlapping gap runs.
+fn event_encoding(runs: &[GapEvent], event: GapEvent) -> Vector2<f64> {
     for run in runs {
         if *run == event {
-            return [0.0, 1.0]; // Event present.
+            return Vector2::new(0.0, 1.0); // Event present.
         }
 
         if run.start <= event.start && run.end >= event.end {
-            return [1.0, 1.0]; // Enclosing gap: unknown.
+            return Vector2::new(1.0, 1.0); // Enclosing gap: unknown.
         }
     }
 
-    [1.0, 0.0] // Event absent.
+    Vector2::new(1.0, 0.0) // Event absent.
 }
 
 impl<A: Alignment, AA: AncestralAlignment> AncestralSequenceReconstruction<A, AA> for IndelModel {
