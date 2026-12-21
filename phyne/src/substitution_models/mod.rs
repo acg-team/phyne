@@ -40,6 +40,23 @@ pub trait QMatrix: Debug + Clone + Display {
     fn param(&self, param: usize) -> f64 {
         self.params()[param]
     }
+    fn validate_parameters(params: &[f64]) -> Result<()> {
+        if params.len() != Self::param_count() {
+            bail!(
+                SubstitutionModel,
+                ParameterCount,
+                Self::name(),
+                Self::param_count(),
+                params.len()
+            );
+        }
+
+        for (param, value) in params.iter().enumerate() {
+            Self::validate_param(param, *value)?;
+        }
+        Ok(())
+    }
+
     fn validate_param(param: usize, value: f64) -> Result<()> {
         if param >= Self::param_count() {
             bail!(
@@ -47,7 +64,7 @@ pub trait QMatrix: Debug + Clone + Display {
                 ParameterCount,
                 Self::name(),
                 Self::param_count(),
-                param
+                param + 1
             );
         }
         if !Self::param_range(param).contains(&value) {
