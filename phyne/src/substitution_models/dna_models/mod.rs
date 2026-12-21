@@ -1,11 +1,9 @@
 use std::fmt::Display;
 
-use approx::relative_eq;
-
 use crate::alphabets::{Alphabet, NUCLEOTIDE_INDEX};
 use crate::evolutionary_models::{FreqVector, RateMatrix};
 use crate::optimisers::{ParamRange, PARAM_RANGE_DUMMY, PARAM_RANGE_POSITIVE};
-use crate::substitution_models::{QMatrix, FREQUENCY_EPSILON};
+use crate::substitution_models::QMatrix;
 use crate::{bail, frequencies, Result};
 
 const DNA_N: usize = 4;
@@ -21,23 +19,6 @@ pub(super) const GTR_PARAM_N: usize = 5;
 pub(super) const DEFAULT_TS_TV_RATIO: f64 = 2.0;
 pub(super) const DEFAULT_GTR_RATES: [f64; GTR_PARAM_N] = [1.0, 1.0, 1.0, 1.0, 1.0];
 pub(super) const DEFAULT_TN93_RATES: [f64; TN93_PARAM_N] = [1.0, 1.0];
-
-fn validate_dna_frequencies(freqs: &FreqVector) -> Result<()> {
-    if freqs.len() != DNA_N {
-        bail!(SubstitutionModel, FrequencyCount, "DNA", DNA_N, freqs.len());
-    } else if freqs.iter().any(|x| *x < 0.0) {
-        bail!(SubstitutionModel, NegativeFrequency, "DNA");
-    } else if !relative_eq!(
-        freqs.iter().sum::<f64>().abs(),
-        1.0,
-        epsilon = FREQUENCY_EPSILON
-    ) {
-        bail!(SubstitutionModel, FrequencySum, "DNA");
-    } else if freqs.iter().filter(|x| **x == 0.0).count() == DNA_N - 1 {
-        bail!(SubstitutionModel, DegenerateFrequencies, "DNA");
-    }
-    Ok(())
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct JC69 {
@@ -63,14 +44,12 @@ impl Default for JC69 {
 impl QMatrix for JC69 {
     fn new(frequencies: &[f64], params: &[f64]) -> Result<Self> {
         let freqs = frequencies!(frequencies);
-        validate_dna_frequencies(&freqs)?;
-
+        Self::validate_freqs(&freqs)?;
         if freqs != frequencies!(&EQUAL_FREQS) {
             bail!(SubstitutionModel, UnequalFrequencies, Self::name());
         }
 
         Self::validate_parameters(params)?;
-
         Ok(JC69::default())
     }
     fn name() -> &'static str {
@@ -98,7 +77,7 @@ impl QMatrix for JC69 {
         &self.freqs
     }
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()> {
-        validate_dna_frequencies(&freqs)?;
+        Self::validate_freqs(&freqs)?;
         if freqs != frequencies!(&EQUAL_FREQS) {
             bail!(SubstitutionModel, UnequalFrequencies, Self::name());
         }
@@ -141,7 +120,7 @@ impl Default for K80 {
 impl QMatrix for K80 {
     fn new(freqs: &[f64], params: &[f64]) -> Result<K80> {
         let freqs = frequencies!(freqs);
-        validate_dna_frequencies(&freqs)?;
+        Self::validate_freqs(&freqs)?;
 
         if freqs != frequencies!(&EQUAL_FREQS) {
             bail!(SubstitutionModel, UnequalFrequencies, Self::name());
@@ -186,7 +165,7 @@ impl QMatrix for K80 {
         &self.freqs
     }
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()> {
-        validate_dna_frequencies(&freqs)?;
+        Self::validate_freqs(&freqs)?;
         if freqs != frequencies!(&EQUAL_FREQS) {
             bail!(SubstitutionModel, UnequalFrequencies, Self::name());
         }
@@ -255,7 +234,7 @@ impl Default for HKY {
 impl QMatrix for HKY {
     fn new(freqs: &[f64], params: &[f64]) -> Result<HKY> {
         let freqs = frequencies!(freqs);
-        validate_dna_frequencies(&freqs)?;
+        Self::validate_freqs(&freqs)?;
 
         Self::validate_parameters(params)?;
         let kappa = params[0];
@@ -296,7 +275,7 @@ impl QMatrix for HKY {
         &self.freqs
     }
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()> {
-        validate_dna_frequencies(&freqs)?;
+        Self::validate_freqs(&freqs)?;
         self.freqs = freqs;
         hky_q(&mut self.q, &self.freqs, self.kappa[0]);
         Ok(())
@@ -379,7 +358,7 @@ impl Default for TN93 {
 impl QMatrix for TN93 {
     fn new(frequencies: &[f64], params: &[f64]) -> Result<TN93> {
         let freqs = frequencies!(frequencies);
-        validate_dna_frequencies(&freqs)?;
+        Self::validate_freqs(&freqs)?;
 
         Self::validate_parameters(params)?;
 
@@ -419,7 +398,7 @@ impl QMatrix for TN93 {
         &self.freqs
     }
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()> {
-        validate_dna_frequencies(&freqs)?;
+        Self::validate_freqs(&freqs)?;
         self.freqs = freqs;
         tn93_q(&mut self.q, &self.freqs, &self.params);
         Ok(())
@@ -509,7 +488,7 @@ impl Default for GTR {
 impl QMatrix for GTR {
     fn new(frequencies: &[f64], params: &[f64]) -> Result<Self> {
         let freqs = frequencies!(frequencies);
-        validate_dna_frequencies(&freqs)?;
+        Self::validate_freqs(&freqs)?;
 
         Self::validate_parameters(params)?;
 
@@ -550,7 +529,7 @@ impl QMatrix for GTR {
         &self.freqs
     }
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()> {
-        validate_dna_frequencies(&freqs)?;
+        Self::validate_freqs(&freqs)?;
         self.freqs = freqs;
         gtr_q(&mut self.q, &self.freqs, &self.params);
         Ok(())
@@ -627,55 +606,6 @@ mod tests {
     use crate::Error;
 
     use super::*;
-
-    #[rstest]
-    #[case::negative_sum_1(&[-1.0, 1.5, -0.3, 0.8])]
-    #[case::all_negative(&[-0.1, -0.2, -0.3, -0.4])]
-    #[case::one_negative_sum_1(&[-0.1, 0.5, 0.6, 0.0])]
-    fn negative_frequencies(#[case] freqs: &[f64]) {
-        assert_matches!(
-            validate_dna_frequencies(&frequencies!(freqs)).unwrap_err(),
-            Error::SubstitutionModel(SubstitutionModelError::NegativeFrequency { name }) if name == "DNA"
-        );
-    }
-
-    #[rstest]
-    #[case::too_few_but_sum_1(&[0.5, 0.4, 0.1])]
-    #[case::too_few(&[0.5, 0.4, 0.0])]
-    #[case::empty(&[])]
-    #[case::one_too_many_but_sum_1(&[0.4, 0.3, 0.1, 0.1, 0.1])]
-    #[case::too_many(&[0.1, 0.1, 0.1, 0.1, 0.1, 0.1])]
-    #[case::valid_protein(&[1.0 / 20.0; 20])]
-    fn wrong_number_of_frequencies(#[case] freqs: &[f64]) {
-        assert_matches!(
-            validate_dna_frequencies(&frequencies!(freqs)).unwrap_err(),
-            Error::SubstitutionModel(SubstitutionModelError::FrequencyCount { name, actual, expected })
-                if name == "DNA" && actual == freqs.len() && expected == DNA_N
-        );
-    }
-
-    #[rstest]
-    #[case::sum_below_1(&[0.1, 0.2, 0.3, 0.1])]
-    #[case::sum_above_1(&[0.4, 0.3, 0.2, 0.2])]
-    #[case::sum_above_1_large(&[0.4, 1.3, 0.2, 0.2])]
-    fn frequencies_dont_sum_to_1(#[case] freqs: &[f64]) {
-        assert_matches!(
-            validate_dna_frequencies(&frequencies!(freqs)).unwrap_err(),
-            Error::SubstitutionModel(SubstitutionModelError::FrequencySum { name }) if name == "DNA"
-        );
-    }
-
-    #[test]
-    fn degenerate_frequencies() {
-        for i in 0..DNA_N {
-            let mut degenerate_freqs = vec![0.0; DNA_N];
-            degenerate_freqs[i] = 1.0;
-            assert_matches!(
-                validate_dna_frequencies(&frequencies!(&degenerate_freqs)).unwrap_err(),
-                Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies { name }) if name == "DNA"
-            );
-        }
-    }
 
     #[test]
     fn jc69_default_params() {
