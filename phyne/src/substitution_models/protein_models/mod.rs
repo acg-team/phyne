@@ -109,6 +109,28 @@ macro_rules! define_protein_model {
         }
 
         impl QMatrix for $name {
+            fn new(freqs: &[f64], params: &[f64]) -> Result<$name> {
+                let freqs = frequencies!(freqs);
+                validate_protein_frequencies(&freqs)?;
+
+                if !params.is_empty() {
+                    bail!(
+                        SubstitutionModel,
+                        ParameterCount,
+                        stringify!($name),
+                        0,
+                        params.len()
+                    );
+                }
+
+                let exchangeability = RateMatrix::from_row_slice(PROTEIN_N, PROTEIN_N, &$exch);
+                let q = make_protein_q(&exchangeability, &freqs);
+                Ok($name {
+                    freqs,
+                    q,
+                    exchangeability,
+                })
+            }
             fn name() -> &'static str {
                 stringify!($name)
             }
@@ -266,7 +288,7 @@ mod tests {
     #[case::four_parameters(&[0.1; 4])]
     #[case::ten_parameters(&[1.1; 10])]
     fn wag_too_many_params(#[case] params: &[f64]) {
-        let error = WAG::create(&[1.0 / 20.0; 20], params).unwrap_err();
+        let error = WAG::new(&[1.0 / 20.0; 20], params).unwrap_err();
         assert_matches!(
             error,
             Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
@@ -290,7 +312,7 @@ mod tests {
     #[case::four_parameters(&[0.1; 4])]
     #[case::ten_parameters(&[1.1; 10])]
     fn hivb_too_many_params(#[case] params: &[f64]) {
-        let error = HIVB::create(&[1.0 / 20.0; 20], params).unwrap_err();
+        let error = HIVB::new(&[1.0 / 20.0; 20], params).unwrap_err();
         assert_matches!(
             error,
             Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
@@ -314,7 +336,7 @@ mod tests {
     #[case::four_parameters(&[0.1; 4])]
     #[case::ten_parameters(&[1.1; 10])]
     fn blosum_too_many_params(#[case] params: &[f64]) {
-        let error = BLOSUM::create(&[1.0 / 20.0; 20], params).unwrap_err();
+        let error = BLOSUM::new(&[1.0 / 20.0; 20], params).unwrap_err();
         assert_matches!(
             error,
             Error::SubstitutionModel(SubstitutionModelError::ParameterCount {

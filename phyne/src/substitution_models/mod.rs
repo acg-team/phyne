@@ -35,6 +35,9 @@ pub trait QMatrixMaker {
 }
 
 pub trait QMatrix: Debug + Clone + Display {
+    fn new(frequencies: &[f64], params: &[f64]) -> Result<Self>
+    where
+        Self: Sized;
     fn name() -> &'static str;
     fn q(&self) -> &RateMatrix;
     fn rate(&self, i: u8, j: u8) -> f64;
@@ -98,7 +101,7 @@ impl<Q: QMatrix + QMatrixMaker> SubstModel<Q> {
         Self: Sized,
     {
         Ok(SubstModel {
-            qmatrix: Q::create(frequencies, params)?,
+            qmatrix: Q::new(frequencies, params)?,
         })
     }
 }

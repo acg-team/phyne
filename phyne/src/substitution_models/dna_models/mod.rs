@@ -100,6 +100,26 @@ impl QMatrixMaker for JC69 {
 }
 
 impl QMatrix for JC69 {
+    fn new(frequencies: &[f64], params: &[f64]) -> Result<Self> {
+        let freqs = frequencies!(frequencies);
+        validate_dna_frequencies(&freqs)?;
+
+        if freqs != frequencies!(&EQUAL_FREQS) {
+            bail!(SubstitutionModel, UnequalFrequencies, Self::name());
+        }
+
+        if !params.is_empty() {
+            bail!(
+                SubstitutionModel,
+                ParameterCount,
+                Self::name(),
+                Self::param_count(),
+                params.len()
+            );
+        }
+
+        Ok(JC69::default())
+    }
     fn name() -> &'static str {
         "JC69"
     }
@@ -198,6 +218,35 @@ impl QMatrixMaker for K80 {
 }
 
 impl QMatrix for K80 {
+    fn new(freqs: &[f64], params: &[f64]) -> Result<K80> {
+        let freqs = frequencies!(freqs);
+        validate_dna_frequencies(&freqs)?;
+
+        if freqs != frequencies!(&EQUAL_FREQS) {
+            bail!(SubstitutionModel, UnequalFrequencies, Self::name());
+        }
+
+        let kappa = if params.len() != Self::param_count() {
+            bail!(
+                SubstitutionModel,
+                ParameterCount,
+                Self::name(),
+                Self::param_count(),
+                params.len()
+            );
+        } else {
+            validate_dna_rates(params)?;
+            params[0]
+        };
+
+        let mut q = RateMatrix::zeros(DNA_N, DNA_N);
+        k80_q(&mut q, kappa);
+        Ok(K80 {
+            freqs: frequencies!(&EQUAL_FREQS),
+            q,
+            kappa: vec![kappa],
+        })
+    }
     fn name() -> &'static str {
         "K80"
     }
@@ -321,6 +370,31 @@ impl QMatrixMaker for HKY {
 }
 
 impl QMatrix for HKY {
+    fn new(freqs: &[f64], params: &[f64]) -> Result<HKY> {
+        let freqs = frequencies!(freqs);
+        validate_dna_frequencies(&freqs)?;
+
+        let kappa = if params.len() != Self::param_count() {
+            bail!(
+                SubstitutionModel,
+                ParameterCount,
+                Self::name(),
+                Self::param_count(),
+                params.len()
+            );
+        } else {
+            validate_dna_rates(params)?;
+            params[0]
+        };
+
+        let mut q = RateMatrix::zeros(DNA_N, DNA_N);
+        hky_q(&mut q, &freqs, kappa);
+        Ok(HKY {
+            freqs,
+            q,
+            kappa: vec![kappa; Self::param_count()],
+        })
+    }
     fn name() -> &'static str {
         "HKY"
     }
@@ -456,6 +530,29 @@ impl QMatrixMaker for TN93 {
 }
 
 impl QMatrix for TN93 {
+    fn new(frequencies: &[f64], params: &[f64]) -> Result<TN93> {
+        let freqs = frequencies!(frequencies);
+        validate_dna_frequencies(&freqs)?;
+
+        if params.len() != Self::param_count() {
+            bail!(
+                SubstitutionModel,
+                ParameterCount,
+                Self::name(),
+                Self::param_count(),
+                params.len()
+            );
+        }
+        validate_dna_rates(params)?;
+
+        let mut q = RateMatrix::zeros(DNA_N, DNA_N);
+        tn93_q(&mut q, &freqs, params);
+        Ok(TN93 {
+            freqs,
+            q,
+            params: params.to_vec(),
+        })
+    }
     fn name() -> &'static str {
         "TN93"
     }
@@ -598,6 +695,30 @@ impl QMatrixMaker for GTR {
 }
 
 impl QMatrix for GTR {
+    fn new(frequencies: &[f64], params: &[f64]) -> Result<Self> {
+        let freqs = frequencies!(frequencies);
+        validate_dna_frequencies(&freqs)?;
+
+        if params.len() != Self::param_count() {
+            bail!(
+                SubstitutionModel,
+                ParameterCount,
+                Self::name(),
+                Self::param_count(),
+                params.len()
+            );
+        }
+        validate_dna_rates(params)?;
+
+        let mut q = RateMatrix::zeros(DNA_N, DNA_N);
+        gtr_q(&mut q, &freqs, params);
+        Ok(GTR {
+            freqs,
+            q,
+            params: params.to_vec(),
+        })
+    }
+
     fn name() -> &'static str {
         "GTR"
     }
@@ -838,7 +959,7 @@ mod tests {
 
     #[test]
     fn jc69_create_valid() {
-        let model = JC69::create(&EQUAL_FREQS, &[]);
+        let model = JC69::new(&EQUAL_FREQS, &[]);
         assert!(model.is_ok());
     }
 
@@ -847,7 +968,7 @@ mod tests {
     #[case::two(&[0.1, 0.2])]
     #[case::ten(&[0.25; 10])]
     fn jc69_create_with_params(#[case] params: &[f64]) {
-        let error = JC69::create(&EQUAL_FREQS, params).unwrap_err();
+        let error = JC69::new(&EQUAL_FREQS, params).unwrap_err();
         assert_matches!(
             error,
             Error::SubstitutionModel(SubstitutionModelError::ParameterCount { name, expected, actual })
@@ -857,7 +978,7 @@ mod tests {
 
     #[test]
     fn k80_create_valid() {
-        let model = K80::create(&EQUAL_FREQS, &[0.2]);
+        let model = K80::new(&EQUAL_FREQS, &[0.2]);
         assert!(model.is_ok());
     }
 
@@ -866,7 +987,7 @@ mod tests {
     #[case::too_many(&[0.2; 5])]
     #[case::too_few(&[])]
     fn k80_create_with_wrong_param_count(#[case] params: &[f64]) {
-        let error = K80::create(&EQUAL_FREQS, params).unwrap_err();
+        let error = K80::new(&EQUAL_FREQS, params).unwrap_err();
         assert_matches!(
             error,
             Error::SubstitutionModel(SubstitutionModelError::ParameterCount { name, expected, actual })
@@ -876,7 +997,7 @@ mod tests {
 
     #[test]
     fn hky_create_valid() {
-        let model = HKY::create(&EQUAL_FREQS, &[0.2]);
+        let model = HKY::new(&EQUAL_FREQS, &[0.2]);
         assert!(model.is_ok());
     }
 
@@ -885,7 +1006,7 @@ mod tests {
     #[case::too_many(&[0.2; 5])]
     #[case::too_few(&[])]
     fn hky_create_with_wrong_param_count(#[case] params: &[f64]) {
-        let error = HKY::create(&EQUAL_FREQS, params).unwrap_err();
+        let error = HKY::new(&EQUAL_FREQS, params).unwrap_err();
         assert_matches!(
             error,
             Error::SubstitutionModel(SubstitutionModelError::ParameterCount { name, expected, actual })
@@ -895,7 +1016,7 @@ mod tests {
 
     #[test]
     fn tn93_create_valid() {
-        let model = TN93::create(&EQUAL_FREQS, &[0.2; TN93_PARAM_N]);
+        let model = TN93::new(&EQUAL_FREQS, &[0.2; TN93_PARAM_N]);
         assert!(model.is_ok());
     }
 
@@ -904,7 +1025,7 @@ mod tests {
     #[case::too_many(&[0.2; 5])]
     #[case::too_few(&[0.1])]
     fn tn93_create_with_wrong_param_count(#[case] params: &[f64]) {
-        let error = TN93::create(&EQUAL_FREQS, params).unwrap_err();
+        let error = TN93::new(&EQUAL_FREQS, params).unwrap_err();
         assert_matches!(
             error,
             Error::SubstitutionModel(SubstitutionModelError::ParameterCount { name, expected, actual })
@@ -914,7 +1035,7 @@ mod tests {
 
     #[test]
     fn gtr_create_valid() {
-        let model = GTR::create(&EQUAL_FREQS, &[0.2; GTR_PARAM_N]);
+        let model = GTR::new(&EQUAL_FREQS, &[0.2; GTR_PARAM_N]);
         assert!(model.is_ok());
     }
 
@@ -923,7 +1044,7 @@ mod tests {
     #[case::too_many(&[0.2; 10])]
     #[case::too_few(&[0.1; 4])]
     fn gtr_create_with_wrong_param_count(#[case] params: &[f64]) {
-        let error = GTR::create(&EQUAL_FREQS, params).unwrap_err();
+        let error = GTR::new(&EQUAL_FREQS, params).unwrap_err();
         assert_matches!(
             error,
             Error::SubstitutionModel(SubstitutionModelError::ParameterCount { name, expected, actual })
@@ -940,14 +1061,10 @@ mod tests {
 
     #[test]
     fn dna_create_negative_rates_values() {
-        assert_dna_negative_rate_error(K80::create(&EQUAL_FREQS, &[-0.1]).unwrap_err());
-        assert_dna_negative_rate_error(HKY::create(&EQUAL_FREQS, &[-0.1]).unwrap_err());
-        assert_dna_negative_rate_error(
-            TN93::create(&EQUAL_FREQS, &[-0.1; TN93_PARAM_N]).unwrap_err(),
-        );
-        assert_dna_negative_rate_error(
-            GTR::create(&EQUAL_FREQS, &[-0.1; GTR_PARAM_N]).unwrap_err(),
-        );
+        assert_dna_negative_rate_error(K80::new(&EQUAL_FREQS, &[-0.1]).unwrap_err());
+        assert_dna_negative_rate_error(HKY::new(&EQUAL_FREQS, &[-0.1]).unwrap_err());
+        assert_dna_negative_rate_error(TN93::new(&EQUAL_FREQS, &[-0.1; TN93_PARAM_N]).unwrap_err());
+        assert_dna_negative_rate_error(GTR::new(&EQUAL_FREQS, &[-0.1; GTR_PARAM_N]).unwrap_err());
     }
 
     #[test]
@@ -960,7 +1077,7 @@ mod tests {
 
     #[test]
     fn gtr_extreme_rates_finite_q() {
-        let model = GTR::create(
+        let model = GTR::new(
             &[
                 1.0 - 3.0 * f64::EPSILON,
                 f64::EPSILON,

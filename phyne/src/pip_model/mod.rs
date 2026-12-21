@@ -167,7 +167,7 @@ impl<Q: QMatrix + QMatrixMaker> PIPModel<Q> {
             );
         }
 
-        let subst_q = Q::create(frequencies, &params[PIP_PARAM_N..])?;
+        let subst_q = Q::new(frequencies, &params[PIP_PARAM_N..])?;
         Ok(Self::from_substitution_with_params(
             subst_q,
             &params[..PIP_PARAM_N],
