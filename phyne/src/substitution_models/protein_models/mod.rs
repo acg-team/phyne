@@ -131,7 +131,7 @@ macro_rules! define_protein_model {
                 0
             }
 
-            fn param_range(&self, _: usize) -> ParamRange {
+            fn param_range(_: usize) -> ParamRange {
                 PARAM_RANGE_DUMMY
             }
 

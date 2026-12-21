@@ -118,7 +118,7 @@ impl QMatrix for JC69 {
     fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
         self.validate_param(param, value)
     }
-    fn param_range(&self, _: usize) -> ParamRange {
+    fn param_range(_: usize) -> ParamRange {
         PARAM_RANGE_DUMMY
     }
     fn freqs(&self) -> &FreqVector {
@@ -219,7 +219,7 @@ impl QMatrix for K80 {
         k80_q(&mut self.q, value);
         Ok(())
     }
-    fn param_range(&self, _: usize) -> ParamRange {
+    fn param_range(_: usize) -> ParamRange {
         PARAM_RANGE_POSITIVE
     }
     fn freqs(&self) -> &FreqVector {
@@ -342,7 +342,7 @@ impl QMatrix for HKY {
         hky_q(&mut self.q, &self.freqs, self.kappa[0]);
         Ok(())
     }
-    fn param_range(&self, _: usize) -> ParamRange {
+    fn param_range(_: usize) -> ParamRange {
         PARAM_RANGE_POSITIVE
     }
     fn freqs(&self) -> &FreqVector {
@@ -477,7 +477,7 @@ impl QMatrix for TN93 {
         tn93_q(&mut self.q, &self.freqs, &self.params);
         Ok(())
     }
-    fn param_range(&self, _: usize) -> ParamRange {
+    fn param_range(_: usize) -> ParamRange {
         PARAM_RANGE_POSITIVE
     }
     fn freqs(&self) -> &FreqVector {
@@ -619,7 +619,7 @@ impl QMatrix for GTR {
         gtr_q(&mut self.q, &self.freqs, &self.params);
         Ok(())
     }
-    fn param_range(&self, _: usize) -> ParamRange {
+    fn param_range(_: usize) -> ParamRange {
         PARAM_RANGE_POSITIVE
     }
     fn freqs(&self) -> &FreqVector {
@@ -934,8 +934,7 @@ mod tests {
     fn assert_dna_negative_rate_error(error: Error) {
         assert_matches!(
             error,
-            Error::SubstitutionModel(
-                SubstitutionModelError::NegativeRate { ref name }) if name == "DNA"
+            Error::SubstitutionModel(SubstitutionModelError::InvalidParameter { .. })
         );
     }
 

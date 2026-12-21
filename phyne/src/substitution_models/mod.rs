@@ -53,20 +53,20 @@ pub trait QMatrix: Debug + Clone + Display {
                 param
             );
         }
-        if !self.param_range(param).contains(&value) {
+        if !Self::param_range(param).contains(&value) {
             bail!(
                 SubstitutionModel,
                 InvalidParameter,
                 Self::name(),
                 value,
-                self.param_range(param)
+                Self::param_range(param)
             );
         }
         Ok(())
     }
     fn set_param(&mut self, param: usize, value: f64) -> Result<()>;
     /// Returns the valid range for a model parameter [min, max], inclusive.
-    fn param_range(&self, param: usize) -> ParamRange;
+    fn param_range(param: usize) -> ParamRange;
     fn freqs(&self) -> &FreqVector;
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()>;
     fn n() -> usize;
@@ -215,7 +215,7 @@ impl<Q: QMatrix, A: Alignment> ModelSearchCost for SubstitutionCost<Q, A> {
     }
 
     fn param_range(&self, param: usize) -> ParamRange {
-        self.model.qmatrix.param_range(param)
+        Q::param_range(param)
     }
 
     fn freqs(&self) -> &FreqVector {
