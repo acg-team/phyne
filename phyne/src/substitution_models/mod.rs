@@ -3,6 +3,7 @@ use std::fmt::{Debug, Display};
 use std::marker::{PhantomData, Sized};
 use std::ops::Mul;
 
+use approx::relative_eq;
 use hashbrown::HashMap;
 use nalgebra::DMatrix;
 
@@ -82,6 +83,30 @@ pub trait QMatrix: Debug + Clone + Display {
     fn set_param(&mut self, param: usize, value: f64) -> Result<()>;
     /// Returns the valid range for a model parameter [min, max], inclusive.
     fn param_range(param: usize) -> ParamRange;
+
+    fn validate_freqs(freqs: &FreqVector) -> Result<()> {
+        if freqs.len() != Self::alphabet().len() {
+            bail!(
+                SubstitutionModel,
+                FrequencyCount,
+                Self::name(),
+                Self::alphabet().len(),
+                freqs.len()
+            );
+        } else if freqs.iter().any(|x| *x < 0.0) {
+            bail!(SubstitutionModel, NegativeFrequency, Self::name());
+        } else if !relative_eq!(
+            freqs.iter().sum::<f64>().abs(),
+            1.0,
+            epsilon = FREQUENCY_EPSILON
+        ) {
+            bail!(SubstitutionModel, FrequencySum, Self::name());
+        } else if freqs.iter().filter(|x| **x == 0.0).count() == Self::alphabet().len() - 1 {
+            bail!(SubstitutionModel, DegenerateFrequencies, Self::name());
+        }
+        Ok(())
+    }
+
     fn freqs(&self) -> &FreqVector;
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()>;
     fn n() -> usize;
