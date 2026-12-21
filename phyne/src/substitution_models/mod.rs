@@ -64,7 +64,7 @@ pub trait QMatrix: Debug + Clone + Display {
                 ParameterCount,
                 Self::name(),
                 Self::param_count(),
-                param + 1
+                param.saturating_add(1)
             );
         }
         if !Self::param_range(param).contains(&value) {

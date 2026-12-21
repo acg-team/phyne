@@ -811,6 +811,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn gtr_max_parameter_index() {
+        let error = GTR::default().set_param(usize::MAX, -1.0).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount { name, expected, actual })
+                if name == "GTR" && expected == GTR::param_count() && actual == usize::MAX
+        );
+    }
+
     fn assert_dna_negative_rate_error(error: Error) {
         assert_matches!(
             error,
