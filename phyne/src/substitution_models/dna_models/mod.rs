@@ -39,22 +39,6 @@ fn validate_dna_frequencies(freqs: &FreqVector) -> Result<()> {
     Ok(())
 }
 
-fn validate_dna_rates(rates: &[f64]) -> Result<()> {
-    if rates.iter().any(|x| *x < 0.0) {
-        bail!(SubstitutionModel, NegativeRate, "DNA");
-    }
-    if rates.contains(&0.0) {
-        bail!(SubstitutionModel, ZeroRate, "DNA");
-    }
-    if rates.iter().any(|x| x.is_nan()) {
-        bail!(SubstitutionModel, NonNumericRate, "DNA");
-    }
-    if rates.contains(&f64::INFINITY) {
-        bail!(SubstitutionModel, InfiniteRate, "DNA");
-    }
-    Ok(())
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct JC69 {
     freqs: FreqVector,
@@ -691,50 +675,6 @@ mod tests {
                 Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies { name }) if name == "DNA"
             );
         }
-    }
-
-    #[rstest]
-    #[case::negative_first(&[-0.1, 1.2, 1.4, 1.5, 3.5])]
-    #[case::negative_second(&[1.2, -0.1, 1.5])]
-    #[case::negative_last(&[1.2, 1.4, 1.5, -0.1])]
-    fn negative_rates(#[case] rates: &[f64]) {
-        assert_matches!(
-            validate_dna_rates(rates).unwrap_err(),
-            Error::SubstitutionModel(SubstitutionModelError::NegativeRate { name }) if name == "DNA"
-        );
-    }
-
-    #[rstest]
-    #[case::zero_first(&[0.0, 1.2, 1.4, 1.5, 3.5])]
-    #[case::zero_second(&[1.2, 0.0, 1.5])]
-    #[case::zero_last(&[1.2, 1.4, 1.5, 0.0])]
-    fn zero_rates(#[case] rates: &[f64]) {
-        assert_matches!(
-            validate_dna_rates(rates).unwrap_err(),
-            Error::SubstitutionModel(SubstitutionModelError::ZeroRate { name }) if name == "DNA"
-        );
-    }
-
-    #[rstest]
-    #[case::nan_first(&[f64::NAN, 1.2, 1.4, 1.5, 3.5])]
-    #[case::nan_second(&[1.2, f64::NAN, 1.5])]
-    #[case::nan_last(&[1.2, 1.4, 1.5, f64::NAN])]
-    fn nan_rates(#[case] rates: &[f64]) {
-        assert_matches!(
-            validate_dna_rates(rates).unwrap_err(),
-            Error::SubstitutionModel(SubstitutionModelError::NonNumericRate { name }) if name == "DNA"
-        );
-    }
-
-    #[rstest]
-    #[case::infinite_first(&[f64::INFINITY, 1.2, 1.4, 1.5, 3.5])]
-    #[case::infinite_second(&[1.2, f64::INFINITY, 1.5])]
-    #[case::infinite_last(&[1.2, 1.4, 1.5, f64::INFINITY])]
-    fn infinite_rates(#[case] rates: &[f64]) {
-        assert_matches!(
-            validate_dna_rates(rates).unwrap_err(),
-            Error::SubstitutionModel(SubstitutionModelError::InfiniteRate { name }) if name == "DNA"
-        );
     }
 
     #[test]
