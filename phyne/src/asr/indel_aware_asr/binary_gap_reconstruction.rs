@@ -67,6 +67,75 @@ impl IndelModel {
             ],
         )
     }
+    pub fn reconstruct<A: Alignment>(&self, phylo: &PhyloInfo<A>) -> IndelReconstruction {
+        let tree = &phylo.tree;
+        let sites = phylo.msa.len();
+        let mut runs = vec![Vec::new(); tree.len()];
+        let mut gaps = vec![fixedbitset::FixedBitSet::with_capacity(sites); tree.len()];
+        let mut events = BTreeSet::new();
+        for leaf in tree.leaves() {
+            let idx = usize::from(leaf.idx);
+            runs[idx] = gap_runs(phylo.msa.leaf_map(&leaf.idx));
+
+            for &run in &runs[idx] {
+                events.insert(run);
+                gaps[idx].set_range(run.start..run.end, true);
+            }
+        }
+        let events: Vec<_> = events.into_iter().collect();
+        let mut observations = vec![DMatrix::from_element(2, events.len(), 1.0); tree.len()];
+        for leaf in tree.leaves() {
+            let idx = usize::from(leaf.idx);
+            for (event_idx, &event) in events.iter().enumerate() {
+                observations[idx]
+                    .column_mut(event_idx)
+                    .copy_from_slice(&event_encoding(&runs[idx], event));
+            }
+        }
+        let mut transitions = vec![DMatrix::zeros(0, 0); tree.len()];
+        for node in tree.iter() {
+            transitions[usize::from(node.idx)] = self.transition(node.blen).map(|p| p.ln());
+        }
+        let posterior = marginal::infer(phylo, &self.prior(), &transitions, observations, None);
+        let gap_probabilities: Vec<Vec<f64>> = posterior
+            .probabilities
+            .iter()
+            .map(|p| p.row(1).iter().copied().collect())
+            .collect();
+        for node in tree.internals() {
+            let idx = usize::from(node.idx);
+            for (event_idx, event) in events.iter().enumerate() {
+                if gap_probabilities[idx][event_idx] > 0.5 {
+                    gaps[idx].set_range(event.start..event.end, true);
+                }
+            }
+        }
+        IndelReconstruction {
+            events,
+            gap_probabilities,
+            gaps,
+            log_likelihood: posterior.log_likelihood,
+        }
+    }
+    fn get_ancestral_records<A: Alignment>(&self, phylo: &PhyloInfo<A>) -> Sequences {
+        let result = self.reconstruct(phylo);
+        let records = phylo
+            .tree
+            .internals()
+            .iter()
+            .map(|node| {
+                let gaps = &result.gaps[usize::from(node.idx)];
+                let mut sequence = vec![AMB_CHAR; gaps.len()];
+
+                for i in gaps.ones() {
+                    sequence[i] = GAP;
+                }
+
+                record!(&node.id, None, &sequence)
+            })
+            .collect();
+        Sequences::with_alphabet_unchecked(records, phylo.msa.alphabet())
+    }
 }
 
 /// A maximal observed gap run, with zero-based, half-open MSA coordinates.
@@ -124,96 +193,13 @@ fn event_encoding(runs: &[GapEvent], event: GapEvent) -> [f64; 2] {
     [1.0, 0.0] // Event absent.
 }
 
-pub fn reconstruct<A: Alignment>(
-    phylo: &PhyloInfo<A>,
-    indel_model: IndelModel,
-) -> IndelReconstruction {
-    let tree = &phylo.tree;
-    let sites = phylo.msa.len();
-    let mut runs = vec![Vec::new(); tree.len()];
-    let mut gaps = vec![fixedbitset::FixedBitSet::with_capacity(sites); tree.len()];
-    let mut events = BTreeSet::new();
-    for leaf in tree.leaves() {
-        let idx = usize::from(leaf.idx);
-        runs[idx] = gap_runs(phylo.msa.leaf_map(&leaf.idx));
-
-        for &run in &runs[idx] {
-            events.insert(run);
-            gaps[idx].set_range(run.start..run.end, true);
-        }
-    }
-    let events: Vec<_> = events.into_iter().collect();
-    let mut observations = vec![DMatrix::from_element(2, events.len(), 1.0); tree.len()];
-    for leaf in tree.leaves() {
-        let idx = usize::from(leaf.idx);
-        for (event_idx, &event) in events.iter().enumerate() {
-            observations[idx]
-                .column_mut(event_idx)
-                .copy_from_slice(&event_encoding(&runs[idx], event));
-        }
-    }
-    let mut transitions = vec![DMatrix::zeros(0, 0); tree.len()];
-    for node in tree.iter() {
-        transitions[usize::from(node.idx)] = indel_model.transition(node.blen).map(|p| p.ln());
-    }
-    let posterior = marginal::infer(
-        phylo,
-        &indel_model.prior(),
-        &transitions,
-        observations,
-        None,
-    );
-    let gap_probabilities: Vec<Vec<f64>> = posterior
-        .probabilities
-        .iter()
-        .map(|p| p.row(1).iter().copied().collect())
-        .collect();
-    for node in tree.internals() {
-        let idx = usize::from(node.idx);
-        for (event_idx, event) in events.iter().enumerate() {
-            if gap_probabilities[idx][event_idx] > 0.5 {
-                gaps[idx].set_range(event.start..event.end, true);
-            }
-        }
-    }
-    IndelReconstruction {
-        events,
-        gap_probabilities,
-        gaps,
-        log_likelihood: posterior.log_likelihood,
-    }
-}
-
 impl<A: Alignment, AA: AncestralAlignment> AncestralSequenceReconstruction<A, AA> for IndelModel {
     fn reconstruct_ancestral_seqs(&self, phylo: PhyloInfo<A>) -> Result<PhyloInfo<AA>> {
         Ok(self.reconstruct_ancestral_seqs_unchecked(phylo))
     }
 
     fn reconstruct_ancestral_seqs_unchecked(&self, phylo: PhyloInfo<A>) -> PhyloInfo<AA> {
-        let mut records = Vec::with_capacity(phylo.tree.len());
-        for leaf in phylo.tree.leaves() {
-            let original = phylo.msa.seqs().record_by_id(&leaf.id);
-            let aligned = aligned_seq!(phylo.msa.leaf_map(&leaf.idx), original.seq());
-            records.push(record!(&leaf.id, original.desc(), &aligned));
-        }
-        records.extend(get_ancestral_records(&phylo, *self));
-        let sequences = Sequences::with_alphabet_unchecked(records, phylo.msa.seqs().alphabet());
-        AA::from_aligned_with_ancestral_unchecked(sequences, phylo.tree)
+        let ancestral_seqs = self.get_ancestral_records(&phylo);
+        AA::from_msa_with_ancestral_unchecked(phylo, ancestral_seqs)
     }
-}
-
-fn get_ancestral_records<A: Alignment>(phylo: &PhyloInfo<A>, model: IndelModel) -> Vec<Record> {
-    let result = reconstruct(phylo, model);
-    phylo
-        .tree
-        .internals()
-        .iter()
-        .map(|node| {
-            let mut sequence = vec![AMB_CHAR; result.gaps[usize::from(node.idx)].len()];
-            for site in result.gaps[usize::from(node.idx)].ones() {
-                sequence[site] = GAP;
-            }
-            record!(&node.id, None, &sequence)
-        })
-        .collect()
 }
