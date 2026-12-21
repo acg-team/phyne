@@ -994,4 +994,32 @@ mod tests {
         assert_setter_error_degenerate_frequencies::<TN93>();
         assert_setter_error_degenerate_frequencies::<GTR>();
     }
+
+    fn assert_creation_error_unequal_frequencies<Q: QMatrix>(freqs: &[f64]) {
+        let error = Q::new(freqs, &[]).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::UnequalFrequencies { name }) if name == Q::name()
+        );
+    }
+
+    #[test]
+    fn dna_creation_unequal_frequencies_fail() {
+        assert_creation_error_unequal_frequencies::<JC69>(&[0.1, 0.2, 0.3, 0.4]);
+        assert_creation_error_unequal_frequencies::<K80>(&[0.1, 0.2, 0.3, 0.4]);
+    }
+
+    fn assert_setter_error_unequal_frequencies<Q: QMatrix + Default>(freqs: &[f64]) {
+        let error = Q::default().set_freqs(frequencies!(freqs)).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::UnequalFrequencies { name }) if name == Q::name()
+        );
+    }
+
+    #[test]
+    fn dna_setter_unequal_frequencies_fail() {
+        assert_setter_error_unequal_frequencies::<JC69>(&[0.1, 0.2, 0.3, 0.4]);
+        assert_setter_error_unequal_frequencies::<K80>(&[0.1, 0.2, 0.3, 0.4]);
+    }
 }
