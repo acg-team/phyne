@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
 
+use fixedbitset::FixedBitSet;
 use nalgebra::DMatrix;
 
-use crate::alignment::{Alignment, AncestralAlignment, Sequences};
+use crate::alignment::{Alignment, AncestralAlignment, Mapping, Sequences};
 use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
-use crate::{Error, Result};
+use crate::{bail, Result};
 use bio::io::fasta::Record;
 
 use crate::alphabets::{AMB_CHAR, GAP};
@@ -29,15 +30,13 @@ impl IndelModel {
     /// Rates must be finite and strictly positive, with a finite sum.
     /// A stationary root prior is used: P(gap event) = gain / (gain + loss).
     pub fn new(gap_gain_rate: f64, gap_loss_rate: f64) -> Result<Self> {
-        if !gap_gain_rate.is_finite()
-            || !gap_loss_rate.is_finite()
-            || gap_gain_rate <= 0.0
-            || gap_loss_rate <= 0.0
-            || !(gap_gain_rate + gap_loss_rate).is_finite()
-        {
-            return Err(Error::AncestralAlignment(
-                "Indel rates must be finite, strictly positive, and have a finite sum".into(),
-            ));
+        let sum_of_rates = gap_gain_rate + gap_loss_rate;
+
+        if !sum_of_rates.is_finite() || gap_gain_rate <= 0.0 || gap_loss_rate <= 0.0 {
+            bail!(
+                Asr,
+                "Indel rates must be finite, strictly positive, and have a finite sum"
+            );
         }
         Ok(Self {
             gain: gap_gain_rate,
@@ -86,21 +85,21 @@ pub struct IndelReconstruction {
     /// Indexed [node][site]. Internal gaps are called when an event's posterior
     /// is strictly greater than 0.5; overlapping called intervals are unioned.
     /// Exact ties retain a letter. Leaf masks preserve the input mapping.
-    pub gaps: Vec<Vec<bool>>,
+    pub gaps: Vec<FixedBitSet>,
     /// Likelihood of the separately coded binary characters, not of letters.
     pub log_likelihood: f64,
 }
 
-fn gap_runs(present: &[bool]) -> Vec<GapEvent> {
+fn gap_runs(present: &Mapping) -> Vec<GapEvent> {
     let mut runs = Vec::new();
     let mut site = 0;
     while site < present.len() {
-        if present[site] {
+        if present[site].is_some() {
             site += 1;
             continue;
         }
         let start = site;
-        while site < present.len() && !present[site] {
+        while site < present.len() && present[site].is_none() {
             site += 1;
         }
         runs.push(GapEvent { start, end: site });
@@ -132,19 +131,16 @@ pub fn reconstruct<A: Alignment>(
     let tree = &phylo.tree;
     let sites = phylo.msa.len();
     let mut runs = vec![Vec::new(); tree.len()];
-    let mut gaps = vec![vec![false; sites]; tree.len()];
+    let mut gaps = vec![fixedbitset::FixedBitSet::with_capacity(sites); tree.len()];
     let mut events = BTreeSet::new();
     for leaf in tree.leaves() {
         let idx = usize::from(leaf.idx);
-        let present: Vec<_> = phylo
-            .msa
-            .leaf_map(&leaf.idx)
-            .iter()
-            .map(Option::is_some)
-            .collect();
-        runs[idx] = gap_runs(&present);
-        events.extend(runs[idx].iter().copied());
-        gaps[idx] = present.iter().map(|p| !p).collect();
+        runs[idx] = gap_runs(phylo.msa.leaf_map(&leaf.idx));
+
+        for &run in &runs[idx] {
+            events.insert(run);
+            gaps[idx].set_range(run.start..run.end, true);
+        }
     }
     let events: Vec<_> = events.into_iter().collect();
     let mut observations = vec![DMatrix::from_element(2, events.len(), 1.0); tree.len()];
@@ -176,7 +172,7 @@ pub fn reconstruct<A: Alignment>(
         let idx = usize::from(node.idx);
         for (event_idx, event) in events.iter().enumerate() {
             if gap_probabilities[idx][event_idx] > 0.5 {
-                gaps[idx][event.start..event.end].fill(true);
+                gaps[idx].set_range(event.start..event.end, true);
             }
         }
     }
@@ -213,10 +209,10 @@ fn get_ancestral_records<A: Alignment>(phylo: &PhyloInfo<A>, model: IndelModel) 
         .internals()
         .iter()
         .map(|node| {
-            let sequence: Vec<u8> = result.gaps[usize::from(node.idx)]
-                .iter()
-                .map(|&gap| if gap { GAP } else { AMB_CHAR })
-                .collect();
+            let mut sequence = vec![AMB_CHAR; result.gaps[usize::from(node.idx)].len()];
+            for site in result.gaps[usize::from(node.idx)].ones() {
+                sequence[site] = GAP;
+            }
             record!(&node.id, None, &sequence)
         })
         .collect()

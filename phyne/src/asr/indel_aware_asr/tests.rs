@@ -5,6 +5,7 @@ use crate::asr::indel_aware_asr::binary_gap_reconstruction::{GapEvent, IndelMode
 use crate::parsimony_presence_absence::ParsimonyPresenceAbsence;
 use crate::substitution_models::{HKY, JC69};
 use approx::assert_relative_eq;
+use fixedbitset::FixedBitSet;
 
 #[cfg(test)]
 fn example<AA: AncestralAlignment>(
@@ -309,19 +310,19 @@ fn overlapping_events_are_unioned_only_in_the_ancestral_mask() {
         result.events,
         vec![GapEvent { start: 1, end: 3 }, GapEvent { start: 2, end: 4 }]
     );
+    let mut expected = FixedBitSet::with_capacity(5);
+    expected.insert_range(1..4);
     for node in phylo.tree.internals() {
-        assert_eq!(
-            result.gaps[usize::from(node.idx)],
-            vec![false, true, true, true, false]
-        );
+        assert_eq!(result.gaps[usize::from(node.idx)], expected);
     }
     for leaf in phylo.tree.leaves() {
-        let expected: Vec<_> = phylo
-            .msa
-            .leaf_map(&leaf.idx)
-            .iter()
-            .map(Option::is_none)
-            .collect();
+        let leaf_map = phylo.msa.leaf_map(&leaf.idx);
+
+        let mut expected = FixedBitSet::with_capacity(leaf_map.len());
+
+        for (i, p) in leaf_map.iter().enumerate() {
+            expected.set(i, p.is_none());
+        }
         assert_eq!(result.gaps[usize::from(leaf.idx)], expected);
     }
 }
