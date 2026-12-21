@@ -841,6 +841,31 @@ mod tests {
         assert_creation_error_wrong_number_of_frequencies::<GTR>(freqs);
     }
 
+    fn assert_setter_error_wrong_number_of_frequencies<Q: QMatrix + Default>(freqs: &FreqVector) {
+        let error = Q::default().set_freqs(freqs.clone()).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::FrequencyCount { name, actual, expected })
+                if name == Q::name() && actual == freqs.len() && expected == Q::alphabet().len()
+        );
+    }
+
+    #[rstest]
+    #[case::too_few_but_sum_1(&[0.5, 0.4, 0.1])]
+    #[case::too_few(&[0.5, 0.4, 0.0])]
+    #[case::empty(&[])]
+    #[case::one_too_many_but_sum_1(&[0.4, 0.3, 0.1, 0.1, 0.1])]
+    #[case::too_many(&[0.1, 0.1, 0.1, 0.1, 0.1, 0.1])]
+    #[case::valid_protein(&[1.0 / 20.0; 20])]
+    fn dna_setter_wrong_number_of_frequencies(#[case] freqs: &[f64]) {
+        let freqs = &frequencies!(freqs);
+        assert_setter_error_wrong_number_of_frequencies::<JC69>(freqs);
+        assert_setter_error_wrong_number_of_frequencies::<K80>(freqs);
+        assert_setter_error_wrong_number_of_frequencies::<HKY>(freqs);
+        assert_setter_error_wrong_number_of_frequencies::<TN93>(freqs);
+        assert_setter_error_wrong_number_of_frequencies::<GTR>(freqs);
+    }
+
     fn assert_creation_error_frequencies_negative<Q: QMatrix>() {
         for i in 0..DNA_N {
             let mut freqs = vec![0.25; DNA_N];
@@ -860,6 +885,28 @@ mod tests {
         assert_creation_error_frequencies_negative::<HKY>();
         assert_creation_error_frequencies_negative::<TN93>();
         assert_creation_error_frequencies_negative::<GTR>();
+    }
+
+    fn assert_setter_error_frequencies_negative<Q: QMatrix + Default>() {
+        for i in 0..DNA_N {
+            let mut freqs = vec![0.25; DNA_N];
+            freqs[i] = -1.0;
+            let error = Q::default().set_freqs(frequencies!(&freqs)).unwrap_err();
+
+            assert_matches!(
+                error,
+                Error::SubstitutionModel(SubstitutionModelError::NegativeFrequency { name }) if name == Q::name()
+            );
+        }
+    }
+
+    #[test]
+    fn dna_setter_negative_frequencies_fail() {
+        assert_setter_error_frequencies_negative::<JC69>();
+        assert_setter_error_frequencies_negative::<K80>();
+        assert_setter_error_frequencies_negative::<HKY>();
+        assert_setter_error_frequencies_negative::<TN93>();
+        assert_setter_error_frequencies_negative::<GTR>();
     }
 
     fn assert_creation_error_frequencies_dont_sum_to_1<Q: QMatrix>(freqs: &[f64]) {
@@ -882,6 +929,26 @@ mod tests {
         assert_creation_error_frequencies_dont_sum_to_1::<GTR>(freqs);
     }
 
+    fn assert_setter_error_frequencies_dont_sum_to_1<Q: QMatrix + Default>(freqs: &[f64]) {
+        let error = Q::default().set_freqs(frequencies!(&freqs)).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::FrequencySum { name }) if name == Q::name()
+        );
+    }
+
+    #[rstest]
+    #[case::sum_below_1(&[0.1, 0.2, 0.3, 0.1])]
+    #[case::sum_above_1(&[0.4, 0.3, 0.2, 0.2])]
+    #[case::sum_above_1_large(&[0.4, 1.3, 0.2, 0.2])]
+    fn dna_setter_frequencies_wrong_sum_fails(#[case] freqs: &[f64]) {
+        assert_setter_error_frequencies_dont_sum_to_1::<JC69>(freqs);
+        assert_setter_error_frequencies_dont_sum_to_1::<K80>(freqs);
+        assert_setter_error_frequencies_dont_sum_to_1::<HKY>(freqs);
+        assert_setter_error_frequencies_dont_sum_to_1::<TN93>(freqs);
+        assert_setter_error_frequencies_dont_sum_to_1::<GTR>(freqs);
+    }
+
     fn assert_creation_error_degenerate_frequencies<Q: QMatrix>() {
         for i in 0..DNA_N {
             let mut degenerate_freqs = vec![0.0; DNA_N];
@@ -902,5 +969,29 @@ mod tests {
         assert_creation_error_degenerate_frequencies::<HKY>();
         assert_creation_error_degenerate_frequencies::<TN93>();
         assert_creation_error_degenerate_frequencies::<GTR>();
+    }
+
+    fn assert_setter_error_degenerate_frequencies<Q: QMatrix + Default>() {
+        for i in 0..DNA_N {
+            let mut degenerate_freqs = vec![0.0; DNA_N];
+            degenerate_freqs[i] = 1.0;
+            let error = Q::default()
+                .set_freqs(frequencies!(&degenerate_freqs))
+                .unwrap_err();
+
+            assert_matches!(
+                error,
+                Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies { name }) if name == Q::name()
+            );
+        }
+    }
+
+    #[test]
+    fn dna_setter_degenerate_frequencies_fail() {
+        assert_setter_error_degenerate_frequencies::<JC69>();
+        assert_setter_error_degenerate_frequencies::<K80>();
+        assert_setter_error_degenerate_frequencies::<HKY>();
+        assert_setter_error_degenerate_frequencies::<TN93>();
+        assert_setter_error_degenerate_frequencies::<GTR>();
     }
 }
