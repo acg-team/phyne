@@ -4,7 +4,8 @@ use crate::phylo_info::PhyloInfo;
 use crate::tree::NodeIdx::Leaf;
 use nalgebra::DMatrix;
 
-use super::{log_sum_exp, upward, ReconstructionMode};
+use crate::asr::indel_aware_asr::upwards::{log_sum_exp, upward};
+use crate::asr::indel_aware_asr::ReconstructionMode;
 
 pub(super) fn infer<A: Alignment>(
     phylo: &PhyloInfo<A>,

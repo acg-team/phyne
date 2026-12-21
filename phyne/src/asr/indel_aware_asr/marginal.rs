@@ -1,7 +1,8 @@
 use nalgebra::DMatrix;
 
-use super::{log_sum_exp, upward, ReconstructionMode, Upward};
 use crate::alignment::Alignment;
+use crate::asr::indel_aware_asr::upwards::{log_sum_exp, upward, Upward};
+use crate::asr::indel_aware_asr::ReconstructionMode;
 use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
 

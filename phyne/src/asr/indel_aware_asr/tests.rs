@@ -1,6 +1,7 @@
 use super::*;
 use crate::alignment::{Alignment, AncestralAlignment, MASA, MSA};
 use crate::alphabets::Alphabet;
+use crate::asr::indel_aware_asr::binary_gap_reconstruction::{GapEvent, IndelModel};
 use crate::parsimony_presence_absence::ParsimonyPresenceAbsence;
 use crate::substitution_models::{HKY, JC69};
 use approx::assert_relative_eq;
@@ -157,7 +158,7 @@ fn indel_event_posterior_matches_binary_formula_and_output_mask() {
     )
     .unwrap();
     let model = IndelModel::new(0.2, 0.8).unwrap();
-    let result = indels::reconstruct(&phylo, model);
+    let result = binary_gap_reconstruction::reconstruct(&phylo, model);
     let root = usize::from(phylo.tree.root);
     // A has the event, B does not. Sum the two possible root states.
     let change_a = 1.0 - (-0.1_f64).exp();
@@ -208,7 +209,7 @@ fn nested_gap_events_have_distinct_posteriors_and_masks() {
     // On every edge, staying has probability 3/4 and switching has probability 1/4.
     let rate = std::f64::consts::LN_2 / 2.0;
     let model = IndelModel::new(rate, rate).unwrap();
-    let result = indels::reconstruct(&phylo, model);
+    let result = binary_gap_reconstruction::reconstruct(&phylo, model);
     let root = usize::from(phylo.tree.root);
     let inner = usize::from(phylo.tree.iter().find(|n| n.id == "I").unwrap().idx);
     assert_eq!(
@@ -303,7 +304,7 @@ fn overlapping_events_are_unioned_only_in_the_ancestral_mask() {
     )
     .unwrap();
     // Long branches leave both ancestral event probabilities near the 0.8 prior.
-    let result = indels::reconstruct(&phylo, IndelModel::new(0.8, 0.2).unwrap());
+    let result = binary_gap_reconstruction::reconstruct(&phylo, IndelModel::new(0.8, 0.2).unwrap());
     assert_eq!(
         result.events,
         vec![GapEvent { start: 1, end: 3 }, GapEvent { start: 2, end: 4 }]

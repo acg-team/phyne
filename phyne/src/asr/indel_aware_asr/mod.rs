@@ -16,12 +16,10 @@ use crate::substitution_models::{QMatrix, SubstModel};
 use crate::tree::Tree;
 use crate::{aligned_seq, record};
 
+pub mod binary_gap_reconstruction;
 mod joint;
 mod marginal;
 mod upwards;
-use upwards::{log_sum_exp, upward, Upward};
-mod indels;
-pub use indels::{GapEvent, IndelModel, IndelReconstruction};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ReconstructionMode {

@@ -37,6 +37,8 @@ use crate::alignment::{Alignment, AncestralAlignment};
 use crate::phylo_info::{set_missing_tree_node_ids, PhyloInfo};
 use crate::{bail, Result};
 
+pub mod indel_aware_asr;
+
 /// Trait for ancestral sequence reconstruction.
 pub trait AncestralSequenceReconstruction<A: Alignment, AA: AncestralAlignment> {
     /// Checks if all node IDs (leaves and internal) in the tree are unique and calls

@@ -9,13 +9,16 @@ use crate::{Error, Result};
 use bio::io::fasta::Record;
 
 use crate::alphabets::{AMB_CHAR, GAP};
+use crate::asr::indel_aware_asr::marginal;
 use crate::asr::AncestralSequenceReconstruction;
-use crate::fastml::marginal;
 use crate::{aligned_seq, record};
 
 /// Fixed rates per unit of tree branch length. State 0 = gap event absent;
 /// state 1 = gap event present. These are rates of binary gap-event evolution,
 /// not parameters of a full sequence-length insertion/deletion process.
+///
+///
+/// TODO: move to separate file, make smth smth that you can use new indel model and make parameters private otherwise
 #[derive(Clone, Copy, Debug)]
 pub struct IndelModel {
     gain: f64,
