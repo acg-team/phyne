@@ -85,15 +85,7 @@ impl QMatrix for JC69 {
             bail!(SubstitutionModel, UnequalFrequencies, Self::name());
         }
 
-        if !params.is_empty() {
-            bail!(
-                SubstitutionModel,
-                ParameterCount,
-                Self::name(),
-                Self::param_count(),
-                params.len()
-            );
-        }
+        Self::validate_parameters(params)?;
 
         Ok(JC69::default())
     }
@@ -171,18 +163,8 @@ impl QMatrix for K80 {
             bail!(SubstitutionModel, UnequalFrequencies, Self::name());
         }
 
-        let kappa = if params.len() != Self::param_count() {
-            bail!(
-                SubstitutionModel,
-                ParameterCount,
-                Self::name(),
-                Self::param_count(),
-                params.len()
-            );
-        } else {
-            validate_dna_rates(params)?;
-            params[0]
-        };
+        Self::validate_parameters(params)?;
+        let kappa = params[0];
 
         let mut q = RateMatrix::zeros(DNA_N, DNA_N);
         k80_q(&mut q, kappa);
@@ -291,18 +273,8 @@ impl QMatrix for HKY {
         let freqs = frequencies!(freqs);
         validate_dna_frequencies(&freqs)?;
 
-        let kappa = if params.len() != Self::param_count() {
-            bail!(
-                SubstitutionModel,
-                ParameterCount,
-                Self::name(),
-                Self::param_count(),
-                params.len()
-            );
-        } else {
-            validate_dna_rates(params)?;
-            params[0]
-        };
+        Self::validate_parameters(params)?;
+        let kappa = params[0];
 
         let mut q = RateMatrix::zeros(DNA_N, DNA_N);
         hky_q(&mut q, &freqs, kappa);
@@ -425,16 +397,7 @@ impl QMatrix for TN93 {
         let freqs = frequencies!(frequencies);
         validate_dna_frequencies(&freqs)?;
 
-        if params.len() != Self::param_count() {
-            bail!(
-                SubstitutionModel,
-                ParameterCount,
-                Self::name(),
-                Self::param_count(),
-                params.len()
-            );
-        }
-        validate_dna_rates(params)?;
+        Self::validate_parameters(params)?;
 
         let mut q = RateMatrix::zeros(DNA_N, DNA_N);
         tn93_q(&mut q, &freqs, params);
@@ -564,16 +527,7 @@ impl QMatrix for GTR {
         let freqs = frequencies!(frequencies);
         validate_dna_frequencies(&freqs)?;
 
-        if params.len() != Self::param_count() {
-            bail!(
-                SubstitutionModel,
-                ParameterCount,
-                Self::name(),
-                Self::param_count(),
-                params.len()
-            );
-        }
-        validate_dna_rates(params)?;
+        Self::validate_parameters(params)?;
 
         let mut q = RateMatrix::zeros(DNA_N, DNA_N);
         gtr_q(&mut q, &freqs, params);

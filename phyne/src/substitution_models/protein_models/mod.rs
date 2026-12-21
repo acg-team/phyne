@@ -88,15 +88,7 @@ macro_rules! define_protein_model {
                 let freqs = frequencies!(freqs);
                 validate_protein_frequencies(&freqs)?;
 
-                if !params.is_empty() {
-                    bail!(
-                        SubstitutionModel,
-                        ParameterCount,
-                        stringify!($name),
-                        0,
-                        params.len()
-                    );
-                }
+                Self::validate_parameters(params)?;
 
                 let exchangeability = RateMatrix::from_row_slice(PROTEIN_N, PROTEIN_N, &$exch);
                 let q = make_protein_q(&exchangeability, &freqs);

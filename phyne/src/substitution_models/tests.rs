@@ -222,7 +222,7 @@ fn dna_k80_invalid_inputs() {
     assert_matches!(
         SubstModel::<K80>::new(&EQUAL_DNA_FREQS, &[-0.3]),
         Err(Error::SubstitutionModel(
-            SubstitutionModelError::NegativeRate { .. }
+            SubstitutionModelError::InvalidParameter { .. }
         ))
     );
 }
@@ -337,7 +337,7 @@ fn dna_hky_invalid_inputs() {
     assert_matches!(
         SubstModel::<HKY>::new(&EQUAL_DNA_FREQS, &[-2.0]),
         Err(Error::SubstitutionModel(
-            SubstitutionModelError::NegativeRate { .. }
+            SubstitutionModelError::InvalidParameter { .. }
         ))
     );
 }
@@ -395,7 +395,7 @@ fn dna_gtr_invalid_inputs() {
     assert_matches!(
         SubstModel::<GTR>::new(&EQUAL_DNA_FREQS, &[1.0, -2.0, 1.0, 1.0, 1.0]),
         Err(Error::SubstitutionModel(
-            SubstitutionModelError::NegativeRate { .. }
+            SubstitutionModelError::InvalidParameter { .. }
         ))
     );
 }
@@ -497,7 +497,7 @@ fn dna_tn93_invalid_inputs() {
     assert_matches!(
         SubstModel::<TN93>::new(&EQUAL_DNA_FREQS, &[1.0, -2.0]),
         Err(Error::SubstitutionModel(
-            SubstitutionModelError::NegativeRate { .. }
+            SubstitutionModelError::InvalidParameter { .. }
         ))
     );
 }
