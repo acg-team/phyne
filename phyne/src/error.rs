@@ -89,18 +89,6 @@ pub enum SubstitutionModelError {
         actual: usize,
     },
 
-    #[error("{name}: one or more rates provided are negative")]
-    NegativeRate { name: String },
-
-    #[error("{name}: one or more rates provided are zero")]
-    ZeroRate { name: String },
-
-    #[error("{name}: one or more rates provided are NaN")]
-    NonNumericRate { name: String },
-
-    #[error("{name}: one or more rates provided are infinite")]
-    InfiniteRate { name: String },
-
     #[error("{name}: invalid parameter value, {value} at index {index} is out of defined range [{:.2e}, {:.2e}]", range.start(), range.end())]
     InvalidParameter {
         name: String,
