@@ -72,6 +72,7 @@ pub trait QMatrix: Debug + Clone + Display {
                 SubstitutionModel,
                 InvalidParameter,
                 Self::name(),
+                param,
                 value,
                 Self::param_range(param)
             );

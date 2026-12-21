@@ -166,18 +166,19 @@ macro_rules! bail {
     (Other, $err:expr) => {
         return Err($crate::Error::Other($err.into()))
     };
-    // Usage: bail!(SubstitutionModel, InvalidParameter, "DNA", 4, range)
+    // Usage: bail!(SubstitutionModel, InvalidParameter, "GTR", 4, -1.0, range)
     // Works for any `SubstitutionModelError` variant with fields `name`, `value` and `range`.
-    (SubstitutionModel, InvalidParameter, $name:expr, $value:expr, $range:expr) => {
+    (SubstitutionModel, InvalidParameter, $name:expr, $index:expr, $value:expr, $range:expr) => {
         return Err($crate::Error::SubstitutionModel(
             $crate::error::SubstitutionModelError::InvalidParameter {
                 name: $name.to_string(),
+                index: $index,
                 value: $value,
                 range: $range,
             },
         ))
     };
-        (SubstitutionModel, $kind:ident, $name:expr, $expected:expr, $actual:expr) => {
+    (SubstitutionModel, $kind:ident, $name:expr, $expected:expr, $actual:expr) => {
         return Err($crate::Error::SubstitutionModel(
             $crate::error::SubstitutionModelError::$kind {
                 name: $name.to_string(),

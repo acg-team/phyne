@@ -101,9 +101,10 @@ pub enum SubstitutionModelError {
     #[error("{name}: one or more rates provided are infinite")]
     InfiniteRate { name: String },
 
-    #[error("{name}: invalid parameter value, {value} is out of range {}..{}", range.start(), range.end())]
+    #[error("{name}: invalid parameter value, {value} at index {index} is out of defined range [{:.2e}, {:.2e}]", range.start(), range.end())]
     InvalidParameter {
         name: String,
+        index: usize,
         value: f64,
         range: ParamRange,
     },
