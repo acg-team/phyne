@@ -1,13 +1,12 @@
 use std::fmt::Display;
 
-use approx::relative_eq;
 use nalgebra::DMatrix;
 
 use crate::alphabets::{Alphabet, AMINOACID_INDEX};
 use crate::evolutionary_models::{FreqVector, RateMatrix};
 use crate::optimisers::{ParamRange, PARAM_RANGE_DUMMY};
-use crate::substitution_models::{QMatrix, FREQUENCY_EPSILON};
-use crate::{bail, frequencies, Result};
+use crate::substitution_models::QMatrix;
+use crate::{frequencies, Result};
 
 pub(crate) mod protein_generics;
 pub(crate) use protein_generics::*;
@@ -37,29 +36,6 @@ fn make_protein_q(exchangeability: &RateMatrix, freqs: &FreqVector) -> RateMatri
     q
 }
 
-fn validate_protein_frequencies(freqs: &FreqVector) -> Result<()> {
-    if freqs.len() != PROTEIN_N {
-        bail!(
-            SubstitutionModel,
-            FrequencyCount,
-            "protein",
-            PROTEIN_N,
-            freqs.len()
-        );
-    } else if freqs.iter().any(|x| *x < 0.0) {
-        bail!(SubstitutionModel, NegativeFrequency, "protein");
-    } else if !relative_eq!(
-        freqs.iter().sum::<f64>().abs(),
-        1.0,
-        epsilon = FREQUENCY_EPSILON
-    ) {
-        bail!(SubstitutionModel, FrequencySum, "protein");
-    } else if freqs.iter().filter(|x| **x == 0.0).count() == PROTEIN_N - 1 {
-        bail!(SubstitutionModel, DegenerateFrequencies, "protein");
-    }
-    Ok(())
-}
-
 macro_rules! define_protein_model {
     ($name:ident, $pi:ident, $exch:expr) => {
         #[derive(Clone, Debug, PartialEq)]
@@ -86,7 +62,7 @@ macro_rules! define_protein_model {
         impl QMatrix for $name {
             fn new(freqs: &[f64], params: &[f64]) -> Result<$name> {
                 let freqs = frequencies!(freqs);
-                validate_protein_frequencies(&freqs)?;
+                Self::validate_freqs(&freqs)?;
 
                 Self::validate_parameters(params)?;
 
@@ -110,7 +86,7 @@ macro_rules! define_protein_model {
             }
 
             fn set_freqs(&mut self, freqs: FreqVector) -> Result<()> {
-                validate_protein_frequencies(&freqs)?;
+                Self::validate_freqs(&freqs)?;
                 self.freqs = freqs;
                 self.q = make_protein_q(&self.exchangeability, &self.freqs);
                 Ok(())
@@ -168,79 +144,9 @@ mod tests {
     use assert_matches::assert_matches;
     use rstest::rstest;
 
-    use crate::{frequencies, Error, SubstitutionModelError};
+    use crate::{Error, SubstitutionModelError};
 
     use super::*;
-
-    #[rstest]
-    #[case::negative_sum_1(&[
-        -10.0, 10.0, 0.2, 0.2, 0.2, 0.2, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-    ])]
-    #[case::all_negative(&[-0.1; 20])]
-    #[case::one_negative_sum_1(&[-0.1, 0.5, 0.6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])]
-    fn negative_frequencies(#[case] freqs: &[f64]) {
-        assert_matches!(
-            validate_protein_frequencies(&frequencies!(freqs)),
-            Err(Error::SubstitutionModel(
-                SubstitutionModelError::NegativeFrequency { .. }
-            ))
-        );
-    }
-
-    #[rstest]
-    #[case::too_few_but_sum_1(&[1.0/19.0; 19])]
-    #[case::valid_dna(&[1.0/4.0; 4])]
-    #[case::too_few(&[0.1, 0.4, 0.0])]
-    #[case::empty(&[])]
-    #[case::one_too_many_but_sum_1(&[1.0/21.0; 21])]
-    #[case::too_many(&[0.1; 30])]
-    fn wrong_number_of_frequencies(#[case] freqs: &[f64]) {
-        match validate_protein_frequencies(&frequencies!(freqs)) {
-            Err(Error::SubstitutionModel(SubstitutionModelError::FrequencyCount {
-                name,
-                actual,
-                expected,
-            })) => {
-                assert_eq!(name, "protein");
-                assert_eq!(actual, freqs.len());
-                assert_eq!(expected, 20);
-            }
-            _ => panic!(
-                "Expected FrequencyCount error for protein with actual = {} and expected = 20",
-                freqs.len()
-            ),
-        }
-    }
-
-    #[rstest]
-    #[case::sum_below_1(&[0.001; 20])]
-    #[case::sum_above_1(&[0.1; 20])]
-    #[case::sum_above_1_large(&[1.1; 20])]
-    fn frequencies_dont_sum_to_1(#[case] freqs: &[f64]) {
-        match validate_protein_frequencies(&frequencies!(freqs)) {
-            Err(Error::SubstitutionModel(SubstitutionModelError::FrequencySum { name })) => {
-                assert_eq!(name, "protein");
-            }
-            _ => panic!("Expected FrequencySum error for protein"),
-        }
-    }
-
-    #[test]
-    fn degenerate_frequencies() {
-        for i in 0..PROTEIN_N {
-            let mut degenerate_freqs = vec![0.0; PROTEIN_N];
-            degenerate_freqs[i] = 1.0;
-
-            match validate_protein_frequencies(&frequencies!(&degenerate_freqs)) {
-                Err(Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies {
-                    name,
-                })) => {
-                    assert_eq!(name, "protein");
-                }
-                _ => panic!("Expected DegenerateFrequencies error for proteins"),
-            }
-        }
-    }
 
     #[test]
     fn wag_default_params() {
