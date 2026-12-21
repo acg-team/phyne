@@ -6,7 +6,7 @@ use nalgebra::DMatrix;
 use crate::alphabets::{Alphabet, AMINOACID_INDEX};
 use crate::evolutionary_models::{FreqVector, RateMatrix};
 use crate::optimisers::{ParamRange, PARAM_RANGE_DUMMY};
-use crate::substitution_models::{QMatrix, QMatrixMaker, FREQUENCY_EPSILON};
+use crate::substitution_models::{QMatrix, FREQUENCY_EPSILON};
 use crate::{bail, frequencies, Result};
 
 pub(crate) mod protein_generics;
@@ -80,31 +80,6 @@ macro_rules! define_protein_model {
                     q,
                     exchangeability,
                 }
-            }
-        }
-
-        impl QMatrixMaker for $name {
-            fn create(freqs: &[f64], params: &[f64]) -> Result<$name> {
-                let freqs = frequencies!(freqs);
-                validate_protein_frequencies(&freqs)?;
-
-                if !params.is_empty() {
-                    bail!(
-                        SubstitutionModel,
-                        ParameterCount,
-                        stringify!($name),
-                        0,
-                        params.len()
-                    );
-                }
-
-                let exchangeability = RateMatrix::from_row_slice(PROTEIN_N, PROTEIN_N, &$exch);
-                let q = make_protein_q(&exchangeability, &freqs);
-                Ok($name {
-                    freqs,
-                    q,
-                    exchangeability,
-                })
             }
         }
 
