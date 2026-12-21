@@ -15,6 +15,29 @@ pub struct MarginalReconstruction {
     pub log_likelihood: f64,
 }
 
+impl MarginalReconstruction {
+    /// Returns the most probable state at each node and site.
+    /// Exact ties are resolved in favour of the lowest state index.
+    pub fn assign_states(&self) -> Vec<Vec<usize>> {
+        self.probabilities
+            .iter()
+            .map(|p| {
+                p.column_iter()
+                    .map(|column| {
+                        let mut best = 0;
+                        for state in 1..column.len() {
+                            if column[state] > column[best] {
+                                best = state;
+                            }
+                        }
+                        best
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}
+
 pub(super) fn infer<A: Alignment>(
     phylo: &PhyloInfo<A>,
     prior: &[f64],

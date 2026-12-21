@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use fixedbitset::FixedBitSet;
 use nalgebra::{DMatrix, Vector2};
 
@@ -10,6 +8,7 @@ use crate::{bail, Result};
 
 use crate::alphabets::{AMB_CHAR, GAP};
 use crate::asr::indel_aware_asr::marginal;
+use crate::asr::indel_aware_asr::marginal::MarginalReconstruction;
 use crate::asr::AncestralSequenceReconstruction;
 use crate::record;
 
@@ -71,17 +70,23 @@ impl IndelModel {
         let sites = phylo.msa.len();
         let mut runs = vec![Vec::new(); tree.len()];
         let mut gaps = vec![fixedbitset::FixedBitSet::with_capacity(sites); tree.len()];
-        let mut events = BTreeSet::new();
+
+        let mut events = Vec::new();
         for leaf in tree.leaves() {
             let idx = usize::from(leaf.idx);
             runs[idx] = gap_runs(phylo.msa.leaf_map(&leaf.idx));
 
             for &run in &runs[idx] {
-                events.insert(run);
+                events.push(run);
                 gaps[idx].set_range(run.start..run.end, true);
             }
         }
-        let events: Vec<_> = events.into_iter().collect();
+        // Each distinct gap interval is treated as a single binary character,
+        // regardless of how many leaves contain it. Sorting enables deduplication
+        // and ensures deterministic event ordering.
+        events.sort_unstable();
+        events.dedup();
+
         let mut observations = vec![DMatrix::from_element(2, events.len(), 1.0); tree.len()];
         for leaf in tree.leaves() {
             let idx = usize::from(leaf.idx);
@@ -94,24 +99,21 @@ impl IndelModel {
             transitions[usize::from(node.idx)] = self.transition(node.blen).map(|p| p.ln());
         }
         let posterior = marginal::infer(phylo, &self.prior(), &transitions, observations, None);
-        let gap_probabilities: Vec<Vec<f64>> = posterior
-            .probabilities
-            .iter()
-            .map(|p| p.row(1).iter().copied().collect())
-            .collect();
+        let gap_states = posterior.assign_states();
+
         for node in tree.internals() {
             let idx = usize::from(node.idx);
+
             for (event_idx, event) in events.iter().enumerate() {
-                if gap_probabilities[idx][event_idx] > 0.5 {
+                if gap_states[idx][event_idx] == 1 {
                     gaps[idx].set_range(event.start..event.end, true);
                 }
             }
         }
         IndelReconstruction {
             events,
-            gap_probabilities,
             gaps,
-            log_likelihood: posterior.log_likelihood,
+            posterior,
         }
     }
     fn get_ancestral_records<A: Alignment>(&self, phylo: &PhyloInfo<A>) -> Sequences {
@@ -146,14 +148,12 @@ pub struct GapEvent {
 pub struct IndelReconstruction {
     /// One binary character per distinct observed gap interval.
     pub events: Vec<GapEvent>,
-    /// Indexed [node][event]: posterior probability of gap-event presence.
-    pub gap_probabilities: Vec<Vec<f64>>,
     /// Indexed [node][site]. Internal gaps are called when an event's posterior
     /// is strictly greater than 0.5; overlapping called intervals are unioned.
     /// Exact ties retain a letter. Leaf masks preserve the input mapping.
     pub gaps: Vec<FixedBitSet>,
-    /// Likelihood of the separately coded binary characters, not of letters.
-    pub log_likelihood: f64,
+    /// Marginal posterior probabilities and log likelihood of gap events.
+    pub posterior: MarginalReconstruction,
 }
 
 fn gap_runs(present: &Mapping) -> Vec<GapEvent> {

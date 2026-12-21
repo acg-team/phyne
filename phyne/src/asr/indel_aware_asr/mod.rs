@@ -93,22 +93,7 @@ fn selected_states<Q: QMatrix, AA: AncestralAlignment>(
             observations(phylo),
             gaps,
         )
-        .probabilities
-        .iter()
-        .map(|p| {
-            p.column_iter()
-                .map(|column| {
-                    let mut best = 0;
-                    for state in 1..column.len() {
-                        if column[state] > column[best] {
-                            best = state;
-                        }
-                    }
-                    best
-                })
-                .collect()
-        })
-        .collect(),
+        .assign_states(),
     }
 }
 

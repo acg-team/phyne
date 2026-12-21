@@ -169,12 +169,12 @@ fn indel_event_posterior_matches_binary_formula_and_output_mask() {
     let probability = present / (absent + present);
     assert_eq!(result.events, vec![GapEvent { start: 1, end: 3 }]);
     assert_relative_eq!(
-        result.gap_probabilities[root][0],
+        result.posterior.probabilities[root][(1, 0)],
         probability,
         epsilon = 1e-12
     );
     assert_relative_eq!(
-        result.log_likelihood,
+        result.posterior.log_likelihood,
         (absent + present).ln(),
         epsilon = 1e-12
     );
@@ -219,7 +219,12 @@ fn nested_gap_events_have_distinct_posteriors_and_masks() {
     );
 
     // Long gap: A and B disagree, so only C informs the root.
-    let probabilities = &result.gap_probabilities;
+    let probabilities: Vec<_> = result
+        .posterior
+        .probabilities
+        .iter()
+        .map(|p| p.row(1))
+        .collect();
     assert_relative_eq!(probabilities[root][0], 0.25, epsilon = 1e-12);
     assert_relative_eq!(probabilities[inner][0], 0.375, epsilon = 1e-12);
 
@@ -227,7 +232,11 @@ fn nested_gap_events_have_distinct_posteriors_and_masks() {
     assert_relative_eq!(probabilities[root][1], 10.0 / 28.0, epsilon = 1e-12);
     assert_relative_eq!(probabilities[inner][1], 18.0 / 28.0, epsilon = 1e-12);
     let likelihood = (3.0_f64 / 32.0) * (28.0 / 128.0);
-    assert_relative_eq!(result.log_likelihood, likelihood.ln(), epsilon = 1e-12);
+    assert_relative_eq!(
+        result.posterior.log_likelihood,
+        likelihood.ln(),
+        epsilon = 1e-12
+    );
 
     let masked: PhyloInfo<MASA> = model.reconstruct_ancestral_seqs(phylo).unwrap();
     assert_eq!(ancestor(&masked, "R"), b"XXXX");
