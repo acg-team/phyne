@@ -89,7 +89,11 @@ impl TKFModel for TKF92FixedIndelModel {
         self.params[idx]
     }
 
+    /// Sets the parameter `idx` to `value`. The model is not modified if the index or the value
+    /// are invalid, i.e. the value is outside of [`param_range`](Self::param_range).
     fn set_param(&mut self, idx: usize, value: f64) -> Result<()> {
+        Self::valid_param_idx(idx, TKF92_PARAM_COUNT)?;
+        Self::valid_param_value(idx, value, self.param_range(idx))?;
         let param = TKF92Parameters::from_primitive(idx);
         match param {
             TKF92Parameters::R => {
