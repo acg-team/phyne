@@ -135,8 +135,13 @@ impl<C: ModelSearchCost + Display + Clone> ModelOptimiser<C> {
         };
         let range = self.c.param_range(param);
         let min = *range.start();
-        let max = (*range.end()).min(start_value * 100.0);
-        debug_assert!(min <= start_value && start_value <= max);
+        // The current value can be outside of the search range, e.g. TKF models accept any
+        // 0 < lambda < mu, but the ratio lambda/mu is only searched over [EPSILON, 1 - EPSILON].
+        // Clamping is only used to define the search interval. The current value and its cost are
+        // left untouched, and a new value is accepted only if its (actually evaluated) cost is
+        // not worse than the current cost.
+        let interval_start = start_value.clamp(min, *range.end());
+        let max = (*range.end()).min(interval_start * 100.0);
         let gss = BrentOpt::new(min, max);
         let res = Executor::new(optimiser, gss)
             .configure(|_| IterState::new().param(start_value).max_iters(500))
