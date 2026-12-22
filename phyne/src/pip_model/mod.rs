@@ -147,7 +147,7 @@ impl<Q: QMatrix> PIPModel<Q> {
     }
 
     fn p(&self, time: f64) -> ProbabilityMatrix {
-        (self.q.clone() * time).exp()
+        (&self.q * time).exp()
     }
 
     fn freqs(&self) -> &FreqVector {
