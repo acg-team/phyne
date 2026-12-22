@@ -60,14 +60,13 @@ impl<Q: QMatrix, T: TKFModel, AA: AncestralAlignment> ModelSearchCost for TKFCos
         self.subst_cost.param(idx)
     }
 
-    fn set_param(&mut self, idx: usize, value: f64) {
+    fn set_param(&mut self, idx: usize, value: f64) -> Result<()> {
         let num_params_indel_model = self.indel_cost.param_count();
         if idx < num_params_indel_model {
-            self.indel_cost.set_param(idx, value);
-            return;
+            return self.indel_cost.set_param(idx, value);
         }
         let idx = idx - num_params_indel_model;
-        self.subst_cost.set_param(idx, value);
+        self.subst_cost.set_param(idx, value)
     }
 
     fn param_range(&self, idx: usize) -> ParamRange {

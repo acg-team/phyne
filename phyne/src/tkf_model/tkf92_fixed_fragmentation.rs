@@ -52,6 +52,10 @@ impl TKF92FixedIndelModel {
 
 #[cfg(test)]
 impl TKFModel for TKF92FixedIndelModel {
+    fn name() -> &'static str {
+        "TKF92"
+    }
+
     fn lambda(&self) -> f64 {
         self.params[usize::from(TKF92Parameters::Lambda)]
     }
@@ -85,7 +89,11 @@ impl TKFModel for TKF92FixedIndelModel {
         self.params[idx]
     }
 
-    fn set_param(&mut self, idx: usize, value: f64) {
+    /// Sets the parameter `idx` to `value`. The model is not modified if the index or the value
+    /// are invalid, i.e. the value is outside of [`param_range`](Self::param_range).
+    fn set_param(&mut self, idx: usize, value: f64) -> Result<()> {
+        Self::valid_param_idx(idx, TKF92_PARAM_COUNT)?;
+        Self::valid_param_value(idx, value, self.param_range(idx))?;
         let param = TKF92Parameters::from_primitive(idx);
         match param {
             TKF92Parameters::R => {
@@ -96,13 +104,14 @@ impl TKFModel for TKF92FixedIndelModel {
                 self.params[idx] = value;
             }
         };
+        Ok(())
     }
 
     fn param_range(&self, idx: usize) -> ParamRange {
         let param = TKF92Parameters::from_primitive(idx);
         match param {
-            TKF92Parameters::Lambda => (f64::EPSILON, self.mu() - f64::EPSILON),
-            TKF92Parameters::Mu => (self.lambda() + f64::EPSILON, f64::MAX),
+            TKF92Parameters::Lambda => f64::EPSILON..=(self.mu() - f64::EPSILON),
+            TKF92Parameters::Mu => (self.lambda() + f64::EPSILON)..=f64::MAX,
             TKF92Parameters::R => PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE,
             _ => panic!("Invalid parameter index for TKF model: {param:?}"),
         }
@@ -438,5 +447,21 @@ mod private_tests {
             .unwrap();
         // logl from simulation
         assert_relative_eq!(fragment_cost.logl(), -769.4115065236674, epsilon = 1e-10);
+    }
+
+    #[rstest]
+    #[case::lambda_equal_to_mu(0, 1.1)]
+    #[case::lambda_zero(0, 0.0)]
+    #[case::mu_equal_to_lambda(1, 1.0)]
+    #[case::mu_nan(1, f64::NAN)]
+    #[case::r_zero(2, 0.0)]
+    #[case::r_one(2, 1.0)]
+    #[case::r_nan(2, f64::NAN)]
+    #[case::invalid_index(3, 0.5)]
+    fn fixed_fragmentation_set_invalid_param(#[case] idx: usize, #[case] value: f64) {
+        let mut model = TKF92FixedIndelModel::new(&[1.0, 1.1, 0.5], vec![3, 5]).unwrap();
+        let before = model.clone();
+        assert!(model.set_param(idx, value).is_err());
+        assert_eq!(model, before);
     }
 }

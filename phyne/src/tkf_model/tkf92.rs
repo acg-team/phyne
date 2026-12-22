@@ -142,6 +142,10 @@ impl Default for TKF92IndelModel {
 }
 
 impl TKFModel for TKF92IndelModel {
+    fn name() -> &'static str {
+        "TKF92"
+    }
+
     fn lambda(&self) -> f64 {
         self.params[usize::from(TKF92SearchParameters::Lambda)]
     }
@@ -177,7 +181,11 @@ impl TKFModel for TKF92IndelModel {
         self.params[idx]
     }
 
-    fn set_param(&mut self, idx: usize, value: f64) {
+    /// Sets the parameter (or axis) `idx` to `value`. The model is not modified if the index or
+    /// the value are invalid, i.e. the value is outside of [`param_range`](Self::param_range).
+    fn set_param(&mut self, idx: usize, value: f64) -> Result<()> {
+        Self::valid_param_idx(idx, TKF92_INTERNAL_PARAM_COUNT)?;
+        Self::valid_param_value(idx, value, self.param_range(idx))?;
         let param = TKF92SearchParameters::from_primitive(idx);
         match param {
             TKF92SearchParameters::R => {
@@ -193,18 +201,19 @@ impl TKFModel for TKF92IndelModel {
                 self.params[idx] = value;
                 self.sync_params_with_helpers();
             }
-            _ => panic!("Invalid parameter index: {}", idx),
+            _ => unreachable!("Invalid parameter index: {}", idx),
         };
+        Ok(())
     }
 
     fn param_range(&self, idx: usize) -> ParamRange {
         let param = TKF92SearchParameters::from_primitive(idx);
         match param {
-            TKF92SearchParameters::Lambda => (f64::EPSILON, self.mu() - f64::EPSILON),
-            TKF92SearchParameters::Mu => (self.lambda() + f64::EPSILON, f64::MAX),
+            TKF92SearchParameters::Lambda => f64::EPSILON..=(self.mu() - f64::EPSILON),
+            TKF92SearchParameters::Mu => (self.lambda() + f64::EPSILON)..=f64::MAX,
             TKF92SearchParameters::R => PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE,
-            TKF92SearchParameters::Ratio => (f64::EPSILON, 1.0 - f64::EPSILON),
-            TKF92SearchParameters::Rate => (f64::EPSILON, f64::MAX),
+            TKF92SearchParameters::Ratio => f64::EPSILON..=(1.0 - f64::EPSILON),
+            TKF92SearchParameters::Rate => f64::EPSILON..=(f64::MAX / 2.0),
             _ => panic!("Invalid parameter index for TKF model: {param:?}"),
         }
     }
@@ -252,7 +261,7 @@ mod private_tests {
     use assert_matches::assert_matches;
     use rstest::rstest;
 
-    use crate::Error;
+    use crate::{Error, EvolutionaryModelError};
 
     use super::*;
 
@@ -370,17 +379,17 @@ mod private_tests {
 
         let new_rate = f64::EPSILON;
         let end_rate = 2.0;
-        model1.set_param(rate_idx, new_rate);
-        model1.set_param(rate_idx, end_rate);
-        model2.set_param(rate_idx, end_rate);
+        assert!(model1.set_param(rate_idx, new_rate).is_ok());
+        assert!(model1.set_param(rate_idx, end_rate).is_ok());
+        assert!(model2.set_param(rate_idx, end_rate).is_ok());
         assert_eq!(model1.lambda(), model2.lambda());
         assert_eq!(model1.mu(), model2.mu());
 
         let new_ratio = 1.0 - f64::EPSILON;
         let end_ratio = 0.5;
-        model1.set_param(ratio_idx, new_ratio);
-        model1.set_param(ratio_idx, end_ratio);
-        model2.set_param(ratio_idx, end_ratio);
+        assert!(model1.set_param(ratio_idx, new_ratio).is_ok());
+        assert!(model1.set_param(ratio_idx, end_ratio).is_ok());
+        assert!(model2.set_param(ratio_idx, end_ratio).is_ok());
         assert_eq!(model1.lambda(), model2.lambda());
         assert_eq!(model1.mu(), model2.mu());
     }
@@ -389,7 +398,9 @@ mod private_tests {
     fn tkf92_set_lambda() {
         let mut model = TKF92IndelModel::new(&[1.0, 2.0, 0.5]).unwrap();
         let new_lambda = 0.5;
-        model.set_param(usize::from(TKF92SearchParameters::Lambda), new_lambda);
+        assert!(model
+            .set_param(usize::from(TKF92SearchParameters::Lambda), new_lambda)
+            .is_ok());
         assert_eq!(model.lambda(), new_lambda);
         assert_eq!(model.mu(), 2.0);
         assert_eq!(model.r(), 0.5);
@@ -401,7 +412,9 @@ mod private_tests {
     fn tkf92_set_mu() {
         let mut model = TKF92IndelModel::new(&[1.0, 2.0, 0.5]).unwrap();
         let new_mu = 3.0;
-        model.set_param(usize::from(TKF92SearchParameters::Mu), new_mu);
+        assert!(model
+            .set_param(usize::from(TKF92SearchParameters::Mu), new_mu)
+            .is_ok());
         assert_eq!(model.lambda(), 1.0);
         assert_eq!(model.mu(), new_mu);
         assert_eq!(model.r(), 0.5);
@@ -416,7 +429,9 @@ mod private_tests {
     fn tkf92_set_r() {
         let mut model = TKF92IndelModel::new(&[1.0, 2.0, 0.5]).unwrap();
         let new_r = 0.25;
-        model.set_param(usize::from(TKF92SearchParameters::R), new_r);
+        assert!(model
+            .set_param(usize::from(TKF92SearchParameters::R), new_r)
+            .is_ok());
         assert_eq!(model.lambda(), 1.0);
         assert_eq!(model.mu(), 2.0);
         assert_eq!(model.r(), new_r);
@@ -429,7 +444,9 @@ mod private_tests {
         let mut model = TKF92IndelModel::new(&[1.0, 5.0, 0.5]).unwrap();
         let initial_rate = model.param(usize::from(TKF92SearchParameters::Rate));
         let new_ratio = 0.5;
-        model.set_param(usize::from(TKF92SearchParameters::Ratio), new_ratio);
+        assert!(model
+            .set_param(usize::from(TKF92SearchParameters::Ratio), new_ratio)
+            .is_ok());
         assert_eq!(model.lambda(), 2.0);
         assert_eq!(model.mu(), 4.0);
         assert_eq!(model.r(), 0.5);
@@ -448,7 +465,9 @@ mod private_tests {
         let mut model = TKF92IndelModel::new(&[1.0, 2.0, 0.5]).unwrap();
         let initial_ratio = model.param(usize::from(TKF92SearchParameters::Ratio));
         let new_rate = 3.0;
-        model.set_param(usize::from(TKF92SearchParameters::Rate), new_rate);
+        assert!(model
+            .set_param(usize::from(TKF92SearchParameters::Rate), new_rate)
+            .is_ok());
         assert_eq!(model.lambda(), 2.0);
         assert_eq!(model.mu(), 4.0);
         assert_eq!(model.r(), 0.5);
@@ -460,5 +479,39 @@ mod private_tests {
             model.param(usize::from(TKF92SearchParameters::Rate)),
             new_rate
         );
+    }
+
+    #[rstest]
+    #[case::ratio_one(TKF92SearchParameters::Ratio, 1.0)]
+    #[case::ratio_nan(TKF92SearchParameters::Ratio, f64::NAN)]
+    #[case::rate_zero(TKF92SearchParameters::Rate, 0.0)]
+    #[case::rate_overflows_derived_params(TKF92SearchParameters::Rate, f64::MAX)]
+    #[case::r_zero(TKF92SearchParameters::R, 0.0)]
+    #[case::r_one(TKF92SearchParameters::R, 1.0)]
+    #[case::r_greater_than_one(TKF92SearchParameters::R, 1.5)]
+    #[case::r_nan(TKF92SearchParameters::R, f64::NAN)]
+    #[case::lambda_equal_to_mu(TKF92SearchParameters::Lambda, 1.1)]
+    #[case::lambda_negative(TKF92SearchParameters::Lambda, -1.0)]
+    #[case::mu_equal_to_lambda(TKF92SearchParameters::Mu, 1.0)]
+    #[case::mu_nan(TKF92SearchParameters::Mu, f64::NAN)]
+    fn tkf92_set_invalid_param(#[case] param: TKF92SearchParameters, #[case] value: f64) {
+        let mut model = TKF92IndelModel::default();
+        let before = model.clone();
+        assert!(model.set_param(usize::from(param), value).is_err());
+        assert_eq!(model, before);
+    }
+
+    #[test]
+    fn tkf92_set_param_invalid_index() {
+        let mut model = TKF92IndelModel::default();
+        let before = model.clone();
+        let err = model
+            .set_param(TKF92_INTERNAL_PARAM_COUNT, 0.5)
+            .unwrap_err();
+        assert_matches!(
+            err,
+            Error::EvolutionaryModel(EvolutionaryModelError::ParameterCount { .. })
+        );
+        assert_eq!(model, before);
     }
 }

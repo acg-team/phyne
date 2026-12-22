@@ -8,12 +8,13 @@ use hashbrown::HashMap;
 use lazy_static::lazy_static;
 use log::warn;
 use nalgebra::{DMatrix, DVector};
+use num_enum::{FromPrimitive, IntoPrimitive};
 
 use crate::alignment::{Alignment, Mapping};
 use crate::evolutionary_models::{FreqVector, ProbabilityMatrix, RateMatrix};
 use crate::optimisers::{ModelSearchCost, ParamRange, TreeSearchCost, PARAM_RANGE_POSITIVE};
 use crate::phylo_info::PhyloInfo;
-use crate::substitution_models::{QMatrix, QMatrixMaker};
+use crate::substitution_models::QMatrix;
 use crate::tree::{
     NodeIdx::{self, Internal as Int, Leaf},
     Tree,
@@ -49,6 +50,16 @@ pub struct PIPModel<Q: QMatrix> {
 
 const DEFAULT_PIP_PARAM: f64 = 1.5;
 const PIP_PARAM_N: usize = 2;
+const PIP_NAME: &str = "PIP";
+
+#[derive(Debug, Eq, PartialEq, FromPrimitive, IntoPrimitive)]
+#[repr(usize)]
+enum PIPSearchParameters {
+    Lambda = 0,
+    Mu = 1,
+    #[num_enum(catch_all)]
+    Invalid(usize),
+}
 
 fn pip_q(q: &mut RateMatrix, subst_q: &RateMatrix, mu: f64) {
     let n = subst_q.ncols();
@@ -64,7 +75,11 @@ impl<Q: QMatrix> PIPModel<Q> {
         let n = Q::n();
         let freqs = subst_q.freqs().clone().insert_row(n, 0.0);
         let mut q = RateMatrix::zeros(n + 1, n + 1);
-        pip_q(&mut q, subst_q.q(), pip_parameters[1]);
+        pip_q(
+            &mut q,
+            subst_q.q(),
+            pip_parameters[usize::from(PIPSearchParameters::Mu)],
+        );
         let mut params = pip_parameters.to_vec();
         params.extend(subst_q.params());
         PIPModel {
@@ -76,23 +91,63 @@ impl<Q: QMatrix> PIPModel<Q> {
     }
 
     fn lambda(&self) -> f64 {
-        self.params[0]
+        self.params[usize::from(PIPSearchParameters::Lambda)]
     }
 
     fn mu(&self) -> f64 {
-        self.params[1]
+        self.params[usize::from(PIPSearchParameters::Mu)]
     }
 
     fn param_count() -> usize {
         PIP_PARAM_N + Q::param_count()
     }
 
-    fn param_range(&self, _: usize) -> ParamRange {
-        PARAM_RANGE_POSITIVE
+    /// Returns the valid range of the parameter with index `param`: both PIP rates (lambda and mu)
+    /// are strictly positive, the rest are the parameters of the substitution model.
+    fn param_range(param: usize) -> ParamRange {
+        if param < PIP_PARAM_N {
+            PARAM_RANGE_POSITIVE
+        } else {
+            Q::param_range(param - PIP_PARAM_N)
+        }
+    }
+
+    /// Checks that the parameter index is valid for the model and the value is within the
+    /// [valid range](Self::param_range).
+    fn validate_param(param: usize, value: f64) -> Result<()> {
+        if param >= Self::param_count() {
+            bail!(
+                EvolutionaryModel,
+                ParameterCount,
+                PIP_NAME,
+                Self::param_count(),
+                param.saturating_add(1)
+            );
+        }
+        let range = Self::param_range(param);
+        if !range.contains(&value) {
+            bail!(
+                EvolutionaryModel,
+                InvalidParameter,
+                PIP_NAME,
+                param,
+                value,
+                range
+            );
+        }
+        Ok(())
+    }
+
+    /// Checks that the PIP-specific parameters (lambda and mu) are within their valid ranges.
+    fn validate_pip_params(pip_parameters: &[f64]) -> Result<()> {
+        for (param, value) in pip_parameters.iter().enumerate() {
+            Self::validate_param(param, *value)?;
+        }
+        Ok(())
     }
 
     fn p(&self, time: f64) -> ProbabilityMatrix {
-        (self.q.clone() * time).exp()
+        (&self.q * time).exp()
     }
 
     fn freqs(&self) -> &FreqVector {
@@ -104,25 +159,36 @@ impl<Q: QMatrix> PIPModel<Q> {
         self.freqs
             .view_mut((0, 0), self.subst_q.freqs().shape())
             .copy_from(self.subst_q.freqs());
-        pip_q(&mut self.q, self.subst_q.q(), self.params[1]);
+        pip_q(
+            &mut self.q,
+            self.subst_q.q(),
+            self.params[usize::from(PIPSearchParameters::Mu)],
+        );
         Ok(())
     }
 
-    fn set_param(&mut self, param: usize, value: f64) {
+    fn set_param(&mut self, idx: usize, value: f64) -> Result<()> {
+        Self::validate_param(idx, value)?;
+        let param = PIPSearchParameters::from_primitive(idx);
         match param {
-            0 => {
-                self.params[0] = value;
+            PIPSearchParameters::Lambda => {
+                self.params[idx] = value;
             }
-            1 => {
-                self.params[1] = value;
-                pip_q(&mut self.q, self.subst_q.q(), self.params[1]);
+            PIPSearchParameters::Mu => {
+                self.params[idx] = value;
+                pip_q(&mut self.q, self.subst_q.q(), self.params[idx]);
             }
             _ => {
-                self.params[param] = value;
-                self.subst_q.set_param(param - 2, value);
-                pip_q(&mut self.q, self.subst_q.q(), self.params[1]);
+                self.subst_q.set_param(idx - PIP_PARAM_N, value)?;
+                self.params[idx] = value;
+                pip_q(
+                    &mut self.q,
+                    self.subst_q.q(),
+                    self.params[usize::from(PIPSearchParameters::Mu)],
+                );
             }
         }
+        Ok(())
     }
 }
 
@@ -145,12 +211,14 @@ impl<Q: QMatrix + Default> PIPModel<Q> {
             );
         }
 
+        Self::validate_pip_params(params)?;
+
         let subst_q = Q::default();
         Ok(Self::from_substitution_with_params(subst_q, params))
     }
 }
 
-impl<Q: QMatrix + QMatrixMaker> PIPModel<Q> {
+impl<Q: QMatrix> PIPModel<Q> {
     pub fn new(frequencies: &[f64], params: &[f64]) -> Result<Self>
     where
         Self: Sized,
@@ -166,7 +234,8 @@ impl<Q: QMatrix + QMatrixMaker> PIPModel<Q> {
             );
         }
 
-        let subst_q = Q::create(frequencies, &params[PIP_PARAM_N..])?;
+        Self::validate_pip_params(&params[..PIP_PARAM_N])?;
+        let subst_q = Q::new(frequencies, &params[PIP_PARAM_N..])?;
         Ok(Self::from_substitution_with_params(
             subst_q,
             &params[..PIP_PARAM_N],
@@ -308,13 +377,14 @@ impl<Q: QMatrix, M: Alignment> ModelSearchCost for PIPCost<Q, M> {
         self.model.params[param]
     }
 
-    fn set_param(&mut self, param: usize, value: f64) {
-        self.model.set_param(param, value);
+    fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
+        self.model.set_param(param, value)?;
         self.tmp.borrow_mut().models_valid.fill(false);
+        Ok(())
     }
 
     fn param_range(&self, param: usize) -> ParamRange {
-        self.model.param_range(param)
+        PIPModel::<Q>::param_range(param)
     }
 
     fn freqs(&self) -> &FreqVector {

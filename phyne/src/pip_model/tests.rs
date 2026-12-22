@@ -14,9 +14,7 @@ use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
 use crate::pip_model::{
     PIPCost, PIPCostBuilder as PIPB, PIPIndels, PIPModel, PIPModelInfo, PIP_PARAM_N,
 };
-use crate::substitution_models::{
-    dna_models::*, protein_models::*, QMatrix, QMatrixMaker, SubstModel,
-};
+use crate::substitution_models::{dna_models::*, protein_models::*, QMatrix, SubstModel};
 use crate::{frequencies, record_wo_desc as record, tree};
 
 const UNNORMALIZED_PIP_HKY_Q: [f64; 25] = [
@@ -552,11 +550,10 @@ fn pip_likelihood_huelsenbeck_example_hky() {
     assert_relative_eq!(c.cost(), -372.1419048976677, epsilon = 1e-6);
 
     // Check that model update works
-    c.set_param(0, 1.2);
-    c.set_param(1, 0.45);
-    c.set_freqs(frequencies!(&[0.25, 0.25, 0.25, 0.25]))
-        .unwrap();
-    c.set_param(2, 1.0);
+    assert!(c.set_param(0, 1.2).is_ok());
+    assert!(c.set_param(1, 0.45).is_ok());
+    assert!(c.set_freqs(frequencies!(&[0.25, 0.25, 0.25, 0.25])).is_ok());
+    assert!(c.set_param(2, 1.0).is_ok());
     assert_relative_eq!(c.cost(), -361.18634412281443, epsilon = 1e-6); // value from the python script
 }
 
@@ -900,7 +897,7 @@ fn setup_test_pip_cost<Q: QMatrix>(model: PIPModel<Q>) -> PIPCost<Q, MSA> {
 }
 
 #[cfg(test)]
-fn dirty_tree_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(model: PIPModel<Q>) {
+fn dirty_tree_costs_match_template<Q: QMatrix + Default>(model: PIPModel<Q>) {
     use crate::optimisers::TreeSearchCost;
 
     let mut c = setup_test_pip_cost::<Q>(model.clone());
@@ -983,14 +980,12 @@ fn dirty_branch_costs_match() {
 }
 
 #[cfg(test)]
-fn modify_model_params_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(
-    model: PIPModel<Q>,
-) {
+fn modify_model_params_costs_match_template<Q: QMatrix + Default>(model: PIPModel<Q>) {
     let mut c = setup_test_pip_cost(model.clone());
     let logl = c.cost();
 
     // The likelihood should change if we change model parameters
-    c.set_param(0, 0.5);
+    assert!(c.set_param(0, 0.5).is_ok());
 
     let logl2 = c.cost();
     assert_eq!(logl2, c.cost());
@@ -1019,7 +1014,7 @@ fn modify_model_params_costs_match() {
 }
 
 #[cfg(test)]
-fn modify_model_freqs_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(
+fn modify_model_freqs_costs_match_template<Q: QMatrix + Default>(
     model: PIPModel<Q>,
     freqs: &[f64],
 ) {
@@ -1059,7 +1054,7 @@ fn modify_model_freqs_costs_match() {
 }
 
 #[cfg(test)]
-fn incorrect_model_freqs_costs_match_template<Q: QMatrix + QMatrixMaker + Default>(
+fn incorrect_model_freqs_costs_match_template<Q: QMatrix + Default>(
     model: PIPModel<Q>,
     freqs: &[f64],
 ) {
@@ -1169,7 +1164,7 @@ fn pip_default_subst_too_many_params_protein() {
 }
 
 #[cfg(test)]
-fn pip_too_few_params_template<Q: QMatrix + QMatrixMaker>(params: &[f64]) {
+fn pip_too_few_params_template<Q: QMatrix>(params: &[f64]) {
     match PIPModel::<Q>::new(
         &vec![1.0 / Q::alphabet().len() as f64; Q::alphabet().len()],
         params,
@@ -1244,7 +1239,7 @@ fn pip_default_subst_too_few_params_protein() {
 }
 
 #[cfg(test)]
-fn correct_parameter_number<Q: QMatrix + QMatrixMaker + Default>(model: PIPModel<Q>) {
+fn correct_parameter_number<Q: QMatrix + Default>(model: PIPModel<Q>) {
     assert_eq!(model.params.len(), PIPModel::<Q>::param_count());
     assert_eq!(model.params.len(), Q::param_count() + PIP_PARAM_N);
 }
@@ -1291,4 +1286,87 @@ fn reconstruct_ancestral_seqs_arpip() {
     assert_eq!(phylo.msa.len(), 7);
     assert_eq!(phylo.msa.seq_count(), 3);
     assert_eq!(phylo.msa.ancestral_seqs().len(), 2);
+}
+
+#[rstest::rstest]
+#[case::zero_lambda(&[0.0, 1.0])]
+#[case::negative_mu(&[1.0, -1.0])]
+#[case::nan_lambda(&[f64::NAN, 1.0])]
+#[case::infinite_mu(&[1.0, f64::INFINITY])]
+fn pip_invalid_rates_on_creation(#[case] params: &[f64]) {
+    let err = PIPModel::<JC69>::with_default_substitution(params).unwrap_err();
+    assert!(matches!(
+        err,
+        Error::EvolutionaryModel(EvolutionaryModelError::InvalidParameter { .. })
+    ));
+    let err = PIPModel::<K80>::new(&EQUAL_DNA_FREQS, &[params[0], params[1], 2.0]).unwrap_err();
+    assert!(matches!(
+        err,
+        Error::EvolutionaryModel(EvolutionaryModelError::InvalidParameter { .. })
+    ));
+}
+
+#[test]
+fn pip_new_invalid_substitution_param() {
+    let err = PIPModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5, 0.5, -2.0]).unwrap_err();
+    assert!(matches!(err, Error::SubstitutionModel(_)));
+}
+
+#[rstest::rstest]
+#[case::negative_lambda(0, -1.0)]
+#[case::zero_mu(1, 0.0)]
+#[case::nan_mu(1, f64::NAN)]
+#[case::infinite_lambda(0, f64::INFINITY)]
+#[case::negative_kappa(2, -1.0)]
+#[case::nan_kappa(2, f64::NAN)]
+fn pip_set_invalid_param(#[case] param: usize, #[case] value: f64) {
+    let mut model = PIPModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5, 0.25, 2.0]).unwrap();
+    let before = model.clone();
+    assert!(model.set_param(param, value).is_err());
+    assert_eq!(model, before);
+}
+
+#[test]
+fn pip_set_param_index_out_of_range() {
+    let mut model = PIPModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5, 0.25, 2.0]).unwrap();
+    let err = model.set_param(3, 1.0).unwrap_err();
+    assert!(matches!(
+        err,
+        Error::EvolutionaryModel(EvolutionaryModelError::ParameterCount {
+            expected: 3,
+            actual: 4,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn pip_param_ranges() {
+    use crate::optimisers::PARAM_RANGE_POSITIVE;
+    assert_eq!(PIPModel::<K80>::param_range(0), PARAM_RANGE_POSITIVE);
+    assert_eq!(PIPModel::<K80>::param_range(1), PARAM_RANGE_POSITIVE);
+    assert_eq!(PIPModel::<K80>::param_range(2), K80::param_range(0));
+}
+
+#[test]
+fn pip_extreme_rates_finite_q() {
+    let model = PIPModel::<GTR>::new(
+        &[
+            1.0 - 3.0 * f64::EPSILON,
+            f64::EPSILON,
+            f64::EPSILON,
+            f64::EPSILON,
+        ],
+        &[
+            f64::EPSILON,
+            f64::EPSILON,
+            f64::MAX,
+            f64::MAX,
+            f64::MAX,
+            f64::MAX,
+            f64::MAX,
+        ],
+    )
+    .unwrap();
+    assert!(model.q.iter().all(|&x| x.is_finite()));
 }

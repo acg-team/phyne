@@ -1,21 +1,17 @@
+use std::ops::RangeInclusive;
+
 use crate::evolutionary_models::FreqVector;
 use crate::tree::Tree;
 use crate::Result;
 
 /// The valid range for a model parameter [min, max], inclusive.
-pub type ParamRange = (f64, f64);
-/// Parameter is unbounded (i.e. can take any real value).
-pub static PARAM_RANGE_UNBOUNDED: ParamRange = (f64::MIN, f64::MAX);
+pub type ParamRange = RangeInclusive<f64>;
 /// Parameter is strictly positive (i.e. greater than zero).
-pub static PARAM_RANGE_POSITIVE: ParamRange = (f64::EPSILON, f64::MAX);
-/// Parameter is non-negative (i.e. greater than or equal to zero).
-pub static PARAM_RANGE_NON_NEGATIVE: ParamRange = (0.0, f64::MAX);
-/// Parameter is in the unit interval [0, 1], inclusive.
-pub static PARAM_RANGE_UNIT_INTERVAL: ParamRange = (0.0, 1.0);
+pub const PARAM_RANGE_POSITIVE: ParamRange = f64::EPSILON..=f64::MAX;
 /// Parameter is in the unit interval (0, 1), exclusive.
-pub static PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE: ParamRange = (f64::EPSILON, 1.0 - f64::EPSILON);
+pub const PARAM_RANGE_UNIT_INTERVAL_EXCLUSIVE: ParamRange = f64::EPSILON..=1.0 - f64::EPSILON;
 /// Dummy parameter range for models without parameters.
-pub static PARAM_RANGE_DUMMY: ParamRange = (0.0, 0.0);
+pub const PARAM_RANGE_DUMMY: ParamRange = 0.0..=0.0;
 
 /// A cost function that the tree optimisers can evaluate and update as the tree changes with a given alignment
 /// and evolutionary model.
@@ -134,7 +130,10 @@ pub trait ModelSearchCost {
 
     /// Sets a parameter value or a combination of parameter values (e.g. ratio or sum) by its index (`param_idx`).
     /// The index must be in the range `[0, param_count())`.
-    fn set_param(&mut self, param_idx: usize, value: f64);
+    ///
+    /// Returns an error if the model does not support the given parameter index value or the parameter value provided
+    /// is invalid (e.g. negative for rates).
+    fn set_param(&mut self, param_idx: usize, value: f64) -> Result<()>;
 
     /// Returns the valid range for a model parameter [min, max], inclusive, e.g. `[f64::EPSILON, f64::MAX]`
     /// ([`PARAM_RANGE_POSITIVE`]) for rates, by its index (`param_idx`). The index must be in the range

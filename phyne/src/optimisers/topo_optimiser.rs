@@ -235,8 +235,7 @@ mod private_tests {
     use crate::pip_model::{PIPCostBuilder as PIPCB, PIPModel};
     use crate::random::FakeGenerator;
     use crate::substitution_models::{
-        dna_models::*, protein_models::*, QMatrix, QMatrixMaker, SubstModel,
-        SubstitutionCostBuilder as SCB,
+        dna_models::*, protein_models::*, QMatrix, SubstModel, SubstitutionCostBuilder as SCB,
     };
 
     use super::*;
@@ -259,7 +258,7 @@ mod private_tests {
 
     #[cfg(test)]
     fn single_iter_pip_template<
-        Q: QMatrix + QMatrixMaker + Default + Send,
+        Q: QMatrix + Default + Send,
         MO: MoveOptimiser + Clone + Send + 'static,
     >(
         info: PhyloInfo<MSA>,
@@ -340,7 +339,7 @@ mod private_tests {
 
     #[cfg(test)]
     fn single_iter_substitution_template<
-        Q: QMatrix + QMatrixMaker + Default + Send,
+        Q: QMatrix + Default + Send,
         MO: MoveOptimiser + Clone + Send + 'static,
     >(
         info: PhyloInfo<MSA>,

@@ -101,6 +101,7 @@ pub(super) enum Event {
 /// [TKF92IndelModel](`crate::tkf_model::TKF92IndelModel`)).
 #[allow(clippy::upper_case_acronyms)]
 pub trait TKFModel: Clone + Display {
+    fn name() -> &'static str;
     fn lambda(&self) -> f64;
     fn mu(&self) -> f64;
     /// Returns the factor corresponding to an insertion event at the root.
@@ -119,9 +120,38 @@ pub trait TKFModel: Clone + Display {
     /// Used by [`TKFIndelCost`] which implements [`ModelSearchCost::param`].
     fn param(&self, idx: usize) -> f64;
     /// Used by [`TKFIndelCost`] which implements [`ModelSearchCost::set_param`].
-    fn set_param(&mut self, idx: usize, value: f64);
+    fn set_param(&mut self, idx: usize, value: f64) -> Result<()>;
     /// Used by [`TKFIndelCost`] which implements [`ModelSearchCost::param_range`].
     fn param_range(&self, idx: usize) -> ParamRange;
+
+    /// Bails if `idx` is not an index of one of the `count` parameters/axes of the given model.
+    fn valid_param_idx(idx: usize, count: usize) -> Result<()> {
+        if idx >= count {
+            bail!(
+                EvolutionaryModel,
+                ParameterCount,
+                Self::name(),
+                count,
+                idx.saturating_add(1)
+            );
+        }
+        Ok(())
+    }
+    /// Bails if `value` of the parameter with index `idx` is outside of its valid `range`
+    /// (this includes NaN values).
+    fn valid_param_value(idx: usize, value: f64, range: ParamRange) -> Result<()> {
+        if !range.contains(&value) {
+            bail!(
+                EvolutionaryModel,
+                InvalidParameter,
+                Self::name(),
+                idx,
+                value,
+                range
+            );
+        }
+        Ok(())
+    }
 }
 
 // TODO: link our paper once it is published. For now see original TKF92 paper: https://doi.org/10.1007/bf00163848
@@ -544,10 +574,11 @@ impl<T: TKFModel, AA: AncestralAlignment> ModelSearchCost for TKFIndelCost<T, AA
         self.model.param(idx)
     }
 
-    fn set_param(&mut self, idx: usize, value: f64) {
-        self.model.set_param(idx, value);
+    fn set_param(&mut self, idx: usize, value: f64) -> Result<()> {
+        self.model.set_param(idx, value)?;
         self.model_info.borrow_mut().valid.clear();
         self.model_info.borrow_mut().valid_for_reestimation.clear();
+        Ok(())
     }
 
     /// Returns the valid range for a model parameter [min, max], inclusive.

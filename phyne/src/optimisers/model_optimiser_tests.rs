@@ -9,8 +9,7 @@ use crate::optimisers::{ModelOptimiser, ModelSearchCost, StopCondition};
 use crate::phylo_info::PhyloInfoBuilder as PIB;
 use crate::pip_model::{PIPCostBuilder, PIPModel};
 use crate::substitution_models::{
-    dna_models::*, protein_models::*, QMatrix, QMatrixMaker, SubstModel,
-    SubstitutionCostBuilder as SCB,
+    dna_models::*, protein_models::*, QMatrix, SubstModel, SubstitutionCostBuilder as SCB,
 };
 use crate::tkf_model::{TKF91IndelModel, TKF92IndelModel, TKFCostBuilder};
 
@@ -196,7 +195,7 @@ fn improved_logl_empirical_freqs() {
 }
 
 #[cfg(test)]
-fn improved_logl_empirical_freqs_pip_template<Q: QMatrix + QMatrixMaker + Default>() {
+fn improved_logl_empirical_freqs_pip_template<Q: QMatrix + Default>() {
     let fldr = Path::new("./data/sim");
     let info = PIB::with_attrs(fldr.join("GTR/gtr.fasta"), fldr.join("tree.newick"))
         .build()
@@ -651,7 +650,7 @@ fn tkf_model_opti_template<C: ModelSearchCost + Clone + Display>(c: C) {
     for param in 0..c.param_count() {
         assert_ne!(c.param(param), o.cost.param(param));
         let valid_range = o.cost.param_range(param);
-        assert!(valid_range.0 <= o.cost.param(param) && o.cost.param(param) <= valid_range.1);
+        assert!(valid_range.contains(&o.cost.param(param)));
     }
 
     let o = ModelOptimiser::new(o.cost.clone(), FrequencyOptimisation::Empirical)
@@ -664,7 +663,7 @@ fn tkf_model_opti_template<C: ModelSearchCost + Clone + Display>(c: C) {
     for param in 0..c.param_count() {
         assert_ne!(c.param(param), o.cost.param(param));
         let valid_range = o.cost.param_range(param);
-        assert!(valid_range.0 <= o.cost.param(param) && o.cost.param(param) <= valid_range.1);
+        assert!(valid_range.contains(&o.cost.param(param)));
     }
 }
 

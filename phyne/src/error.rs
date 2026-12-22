@@ -1,6 +1,8 @@
 use pest::error::Error as PestError;
 use thiserror::Error;
 
+use crate::optimisers::ParamRange;
+
 #[derive(Error, Debug)]
 pub enum Error {
     #[error("IO error: {0}")]
@@ -86,6 +88,14 @@ pub enum SubstitutionModelError {
         expected: usize,
         actual: usize,
     },
+
+    #[error("{name}: invalid parameter value, {value} at index {index} is out of defined range [{:.2e}, {:.2e}]", range.start(), range.end())]
+    InvalidParameter {
+        name: String,
+        index: usize,
+        value: f64,
+        range: ParamRange,
+    },
 }
 
 #[derive(Error, Debug)]
@@ -98,5 +108,13 @@ pub enum EvolutionaryModelError {
         name: String,
         expected: usize,
         actual: usize,
+    },
+
+    #[error("{name}: invalid parameter value, {value} at index {index} is out of defined range [{:.2e}, {:.2e}]", range.start(), range.end())]
+    InvalidParameter {
+        name: String,
+        index: usize,
+        value: f64,
+        range: ParamRange,
     },
 }

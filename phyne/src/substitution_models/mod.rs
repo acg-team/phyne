@@ -3,6 +3,7 @@ use std::fmt::{Debug, Display};
 use std::marker::{PhantomData, Sized};
 use std::ops::Mul;
 
+use approx::relative_eq;
 use hashbrown::HashMap;
 use nalgebra::{DMatrix, DVector};
 
@@ -28,13 +29,11 @@ pub use simulate_msa::*;
 /// The epsilon value used to validate stationary frequency values.
 pub(crate) const FREQUENCY_EPSILON: f64 = 1e-10;
 
-pub trait QMatrixMaker {
-    fn create(frequencies: &[f64], params: &[f64]) -> Result<Self>
+pub trait QMatrix: Debug + Clone + Display {
+    fn new(frequencies: &[f64], params: &[f64]) -> Result<Self>
     where
         Self: Sized;
-}
-
-pub trait QMatrix: Debug + Clone + Display {
+    fn name() -> &'static str;
     fn q(&self) -> &RateMatrix;
     fn rate(&self, i: u8, j: u8) -> f64;
     fn params(&self) -> &[f64];
@@ -42,9 +41,72 @@ pub trait QMatrix: Debug + Clone + Display {
     fn param(&self, param: usize) -> f64 {
         self.params()[param]
     }
-    fn set_param(&mut self, param: usize, value: f64);
+    fn validate_parameters(params: &[f64]) -> Result<()> {
+        if params.len() != Self::param_count() {
+            bail!(
+                SubstitutionModel,
+                ParameterCount,
+                Self::name(),
+                Self::param_count(),
+                params.len()
+            );
+        }
+
+        for (param, value) in params.iter().enumerate() {
+            Self::validate_param(param, *value)?;
+        }
+        Ok(())
+    }
+
+    fn validate_param(param: usize, value: f64) -> Result<()> {
+        if param >= Self::param_count() {
+            bail!(
+                SubstitutionModel,
+                ParameterCount,
+                Self::name(),
+                Self::param_count(),
+                param.saturating_add(1)
+            );
+        }
+        if !Self::param_range(param).contains(&value) {
+            bail!(
+                SubstitutionModel,
+                InvalidParameter,
+                Self::name(),
+                param,
+                value,
+                Self::param_range(param)
+            );
+        }
+        Ok(())
+    }
+    fn set_param(&mut self, param: usize, value: f64) -> Result<()>;
     /// Returns the valid range for a model parameter [min, max], inclusive.
-    fn param_range(&self, param: usize) -> ParamRange;
+    fn param_range(param: usize) -> ParamRange;
+
+    fn validate_freqs(freqs: &FreqVector) -> Result<()> {
+        if freqs.len() != Self::alphabet().len() {
+            bail!(
+                SubstitutionModel,
+                FrequencyCount,
+                Self::name(),
+                Self::alphabet().len(),
+                freqs.len()
+            );
+        } else if freqs.iter().any(|x| *x < 0.0) {
+            bail!(SubstitutionModel, NegativeFrequency, Self::name());
+        } else if !relative_eq!(
+            freqs.iter().sum::<f64>().abs(),
+            1.0,
+            epsilon = FREQUENCY_EPSILON
+        ) {
+            bail!(SubstitutionModel, FrequencySum, Self::name());
+        } else if freqs.iter().filter(|x| **x == 0.0).count() == Self::alphabet().len() - 1 {
+            bail!(SubstitutionModel, DegenerateFrequencies, Self::name());
+        }
+        Ok(())
+    }
+
     fn freqs(&self) -> &FreqVector;
     fn set_freqs(&mut self, freqs: FreqVector) -> Result<()>;
     fn n() -> usize;
@@ -70,13 +132,13 @@ impl<Q: QMatrix + Display> Display for SubstModel<Q> {
     }
 }
 
-impl<Q: QMatrix + QMatrixMaker> SubstModel<Q> {
+impl<Q: QMatrix> SubstModel<Q> {
     pub fn new(frequencies: &[f64], params: &[f64]) -> Result<Self>
     where
         Self: Sized,
     {
         Ok(SubstModel {
-            qmatrix: Q::create(frequencies, params)?,
+            qmatrix: Q::new(frequencies, params)?,
         })
     }
 }
@@ -96,8 +158,8 @@ impl<Q: QMatrix> SubstModel<Q> {
         self.qmatrix.q()
     }
 
-    fn set_param(&mut self, param: usize, value: f64) {
-        self.qmatrix.set_param(param, value);
+    fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
+        self.qmatrix.set_param(param, value)
     }
 
     pub fn params(&self) -> &[f64] {
@@ -186,13 +248,14 @@ impl<Q: QMatrix, A: Alignment> ModelSearchCost for SubstitutionCost<Q, A> {
         self.model.qmatrix.param(param)
     }
 
-    fn set_param(&mut self, param: usize, value: f64) {
-        self.model.set_param(param, value);
+    fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
+        self.model.set_param(param, value)?;
         self.tmp.borrow_mut().node_models_valid.fill(false);
+        Ok(())
     }
 
     fn param_range(&self, param: usize) -> ParamRange {
-        self.model.qmatrix.param_range(param)
+        Q::param_range(param)
     }
 
     fn freqs(&self) -> &FreqVector {

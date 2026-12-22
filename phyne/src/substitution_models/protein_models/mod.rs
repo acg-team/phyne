@@ -1,13 +1,12 @@
 use std::fmt::Display;
 
-use approx::relative_eq;
 use nalgebra::DMatrix;
 
 use crate::alphabets::{Alphabet, AMINOACID_INDEX};
 use crate::evolutionary_models::{FreqVector, RateMatrix};
 use crate::optimisers::{ParamRange, PARAM_RANGE_DUMMY};
-use crate::substitution_models::{QMatrix, QMatrixMaker, FREQUENCY_EPSILON};
-use crate::{bail, frequencies, Result};
+use crate::substitution_models::QMatrix;
+use crate::{frequencies, Result};
 
 pub(crate) mod protein_generics;
 pub(crate) use protein_generics::*;
@@ -37,29 +36,6 @@ fn make_protein_q(exchangeability: &RateMatrix, freqs: &FreqVector) -> RateMatri
     q
 }
 
-fn validate_protein_frequencies(freqs: &FreqVector) -> Result<()> {
-    if freqs.len() != PROTEIN_N {
-        bail!(
-            SubstitutionModel,
-            FrequencyCount,
-            "protein",
-            PROTEIN_N,
-            freqs.len()
-        );
-    } else if freqs.iter().any(|x| *x < 0.0) {
-        bail!(SubstitutionModel, NegativeFrequency, "protein");
-    } else if !relative_eq!(
-        freqs.iter().sum::<f64>().abs(),
-        1.0,
-        epsilon = FREQUENCY_EPSILON
-    ) {
-        bail!(SubstitutionModel, FrequencySum, "protein");
-    } else if freqs.iter().filter(|x| **x == 0.0).count() == PROTEIN_N - 1 {
-        bail!(SubstitutionModel, DegenerateFrequencies, "protein");
-    }
-    Ok(())
-}
-
 macro_rules! define_protein_model {
     ($name:ident, $pi:ident, $exch:expr) => {
         #[derive(Clone, Debug, PartialEq)]
@@ -83,20 +59,12 @@ macro_rules! define_protein_model {
             }
         }
 
-        impl QMatrixMaker for $name {
-            fn create(freqs: &[f64], params: &[f64]) -> Result<$name> {
+        impl QMatrix for $name {
+            fn new(freqs: &[f64], params: &[f64]) -> Result<$name> {
                 let freqs = frequencies!(freqs);
-                validate_protein_frequencies(&freqs)?;
+                Self::validate_freqs(&freqs)?;
 
-                if !params.is_empty() {
-                    bail!(
-                        SubstitutionModel,
-                        ParameterCount,
-                        stringify!($name),
-                        0,
-                        params.len()
-                    );
-                }
+                Self::validate_parameters(params)?;
 
                 let exchangeability = RateMatrix::from_row_slice(PROTEIN_N, PROTEIN_N, &$exch);
                 let q = make_protein_q(&exchangeability, &freqs);
@@ -106,9 +74,9 @@ macro_rules! define_protein_model {
                     exchangeability,
                 })
             }
-        }
-
-        impl QMatrix for $name {
+            fn name() -> &'static str {
+                stringify!($name)
+            }
             fn q(&self) -> &RateMatrix {
                 &self.q
             }
@@ -118,7 +86,7 @@ macro_rules! define_protein_model {
             }
 
             fn set_freqs(&mut self, freqs: FreqVector) -> Result<()> {
-                validate_protein_frequencies(&freqs)?;
+                Self::validate_freqs(&freqs)?;
                 self.freqs = freqs;
                 self.q = make_protein_q(&self.exchangeability, &self.freqs);
                 Ok(())
@@ -128,11 +96,13 @@ macro_rules! define_protein_model {
                 0
             }
 
-            fn param_range(&self, _: usize) -> ParamRange {
+            fn param_range(_: usize) -> ParamRange {
                 PARAM_RANGE_DUMMY
             }
 
-            fn set_param(&mut self, _: usize, _: f64) {}
+            fn set_param(&mut self, param: usize, value: f64) -> Result<()> {
+                Self::validate_param(param, value)
+            }
 
             fn params(&self) -> &[f64] {
                 &[]
@@ -156,7 +126,7 @@ macro_rules! define_protein_model {
                 write!(
                     f,
                     "{} with [pi = {:?}]",
-                    stringify!($name),
+                    Self::name(),
                     self.freqs().as_slice()
                 )
             }
@@ -174,79 +144,9 @@ mod tests {
     use assert_matches::assert_matches;
     use rstest::rstest;
 
-    use crate::{frequencies, Error, SubstitutionModelError};
+    use crate::{Error, SubstitutionModelError};
 
     use super::*;
-
-    #[rstest]
-    #[case::negative_sum_1(&[
-        -10.0, 10.0, 0.2, 0.2, 0.2, 0.2, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-    ])]
-    #[case::all_negative(&[-0.1; 20])]
-    #[case::one_negative_sum_1(&[-0.1, 0.5, 0.6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])]
-    fn negative_frequencies(#[case] freqs: &[f64]) {
-        assert_matches!(
-            validate_protein_frequencies(&frequencies!(freqs)),
-            Err(Error::SubstitutionModel(
-                SubstitutionModelError::NegativeFrequency { .. }
-            ))
-        );
-    }
-
-    #[rstest]
-    #[case::too_few_but_sum_1(&[1.0/19.0; 19])]
-    #[case::valid_dna(&[1.0/4.0; 4])]
-    #[case::too_few(&[0.1, 0.4, 0.0])]
-    #[case::empty(&[])]
-    #[case::one_too_many_but_sum_1(&[1.0/21.0; 21])]
-    #[case::too_many(&[0.1; 30])]
-    fn wrong_number_of_frequencies(#[case] freqs: &[f64]) {
-        match validate_protein_frequencies(&frequencies!(freqs)) {
-            Err(Error::SubstitutionModel(SubstitutionModelError::FrequencyCount {
-                name,
-                actual,
-                expected,
-            })) => {
-                assert_eq!(name, "protein");
-                assert_eq!(actual, freqs.len());
-                assert_eq!(expected, 20);
-            }
-            _ => panic!(
-                "Expected FrequencyCount error for protein with actual = {} and expected = 20",
-                freqs.len()
-            ),
-        }
-    }
-
-    #[rstest]
-    #[case::sum_below_1(&[0.001; 20])]
-    #[case::sum_above_1(&[0.1; 20])]
-    #[case::sum_above_1_large(&[1.1; 20])]
-    fn frequencies_dont_sum_to_1(#[case] freqs: &[f64]) {
-        match validate_protein_frequencies(&frequencies!(freqs)) {
-            Err(Error::SubstitutionModel(SubstitutionModelError::FrequencySum { name })) => {
-                assert_eq!(name, "protein");
-            }
-            _ => panic!("Expected FrequencySum error for protein"),
-        }
-    }
-
-    #[test]
-    fn degenerate_frequencies() {
-        for i in 0..PROTEIN_N {
-            let mut degenerate_freqs = vec![0.0; PROTEIN_N];
-            degenerate_freqs[i] = 1.0;
-
-            match validate_protein_frequencies(&frequencies!(&degenerate_freqs)) {
-                Err(Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies {
-                    name,
-                })) => {
-                    assert_eq!(name, "protein");
-                }
-                _ => panic!("Expected DegenerateFrequencies error for proteins"),
-            }
-        }
-    }
 
     #[test]
     fn wag_default_params() {
@@ -254,6 +154,22 @@ mod tests {
         assert_eq!(model.freqs().as_slice(), WAG_PI.as_slice());
         assert!(model.params().is_empty());
         assert_eq!(model.params().len(), WAG::param_count());
+    }
+
+    #[rstest]
+    #[case::one_parameter(&[0.01; 1])]
+    #[case::four_parameters(&[0.1; 4])]
+    #[case::ten_parameters(&[1.1; 10])]
+    fn wag_too_many_params(#[case] params: &[f64]) {
+        let error = WAG::new(&[1.0 / 20.0; 20], params).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
+                name,
+                actual,
+                expected,
+            }) if name == "WAG" && actual == params.len() && expected == 0
+        );
     }
 
     #[test]
@@ -264,11 +180,206 @@ mod tests {
         assert_eq!(model.params().len(), HIVB::param_count());
     }
 
+    #[rstest]
+    #[case::one_parameter(&[0.01; 1])]
+    #[case::four_parameters(&[0.1; 4])]
+    #[case::ten_parameters(&[1.1; 10])]
+    fn hivb_too_many_params(#[case] params: &[f64]) {
+        let error = HIVB::new(&[1.0 / 20.0; 20], params).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
+                name,
+                actual,
+                expected,
+            }) if name == "HIVB" && actual == params.len() && expected == 0
+        );
+    }
+
     #[test]
     fn blosum_default_params() {
         let model = BLOSUM::default();
         assert_eq!(model.freqs().as_slice(), BLOSUM_PI.as_slice());
         assert!(model.params().is_empty());
         assert_eq!(model.params().len(), BLOSUM::param_count());
+    }
+
+    #[rstest]
+    #[case::one_parameter(&[0.01; 1])]
+    #[case::four_parameters(&[0.1; 4])]
+    #[case::ten_parameters(&[1.1; 10])]
+    fn blosum_too_many_params(#[case] params: &[f64]) {
+        let error = BLOSUM::new(&[1.0 / 20.0; 20], params).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::ParameterCount {
+                name,
+                actual,
+                expected,
+            }) if name == "BLOSUM" && actual == params.len() && expected == 0
+        );
+    }
+
+    fn assert_creation_error_wrong_number_of_frequencies<Q: QMatrix>(freqs: &[f64]) {
+        let error = Q::new(freqs, &[]).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::FrequencyCount { name, actual, expected })
+                if name == Q::name() && actual == freqs.len() && expected == Q::alphabet().len()
+        );
+    }
+
+    #[rstest]
+    #[case::too_few_but_sum_1(&[1.0/19.0; 19])]
+    #[case::valid_dna(&[1.0/4.0; 4])]
+    #[case::too_few(&[0.1, 0.4, 0.0])]
+    #[case::empty(&[])]
+    #[case::one_too_many_but_sum_1(&[1.0/21.0; 21])]
+    #[case::too_many(&[0.1; 30])]
+    fn protein_creation_wrong_number_of_frequencies(#[case] freqs: &[f64]) {
+        assert_creation_error_wrong_number_of_frequencies::<WAG>(freqs);
+        assert_creation_error_wrong_number_of_frequencies::<HIVB>(freqs);
+        assert_creation_error_wrong_number_of_frequencies::<BLOSUM>(freqs);
+    }
+
+    fn assert_setter_error_wrong_number_of_frequencies<Q: QMatrix + Default>(freqs: &FreqVector) {
+        let error = Q::default().set_freqs(freqs.clone()).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::FrequencyCount { name, actual, expected })
+                if name == Q::name() && actual == freqs.len() && expected == Q::alphabet().len()
+        );
+    }
+
+    #[rstest]
+    #[case::too_few_but_sum_1(&[1.0/19.0; 19])]
+    #[case::valid_dna(&[1.0/4.0; 4])]
+    #[case::too_few(&[0.1, 0.4, 0.0])]
+    #[case::empty(&[])]
+    #[case::one_too_many_but_sum_1(&[1.0/21.0; 21])]
+    #[case::too_many(&[0.1; 30])]
+    fn protein_setter_wrong_number_of_frequencies(#[case] freqs: &[f64]) {
+        let freqs = &frequencies!(freqs);
+        assert_setter_error_wrong_number_of_frequencies::<WAG>(freqs);
+        assert_setter_error_wrong_number_of_frequencies::<HIVB>(freqs);
+        assert_setter_error_wrong_number_of_frequencies::<BLOSUM>(freqs);
+    }
+
+    fn assert_creation_error_frequencies_negative<Q: QMatrix>() {
+        for i in 0..PROTEIN_N {
+            let mut freqs = vec![1.0 / PROTEIN_N as f64; PROTEIN_N];
+            freqs[i] = -1.0;
+            let error = Q::new(&freqs, &[]).unwrap_err();
+
+            assert_matches!(
+                error,
+                Error::SubstitutionModel(SubstitutionModelError::NegativeFrequency { name }) if name == Q::name()
+            );
+        }
+    }
+
+    #[test]
+    fn protein_creation_negative_frequencies_fail() {
+        assert_creation_error_frequencies_negative::<WAG>();
+        assert_creation_error_frequencies_negative::<HIVB>();
+        assert_creation_error_frequencies_negative::<BLOSUM>();
+    }
+
+    fn assert_setter_error_frequencies_negative<Q: QMatrix + Default>() {
+        for i in 0..PROTEIN_N {
+            let mut freqs = vec![1.0 / PROTEIN_N as f64; PROTEIN_N];
+            freqs[i] = -1.0;
+            let error = Q::default().set_freqs(frequencies!(&freqs)).unwrap_err();
+
+            assert_matches!(
+                error,
+                Error::SubstitutionModel(SubstitutionModelError::NegativeFrequency { name }) if name == Q::name()
+            );
+        }
+    }
+
+    #[test]
+    fn protein_setter_negative_frequencies_fail() {
+        assert_setter_error_frequencies_negative::<WAG>();
+        assert_setter_error_frequencies_negative::<HIVB>();
+        assert_setter_error_frequencies_negative::<BLOSUM>();
+    }
+
+    fn assert_creation_error_frequencies_dont_sum_to_1<Q: QMatrix>(freqs: &[f64]) {
+        let error = Q::new(freqs, &[]).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::FrequencySum { name }) if name == Q::name()
+        );
+    }
+
+    #[rstest]
+    #[case::sum_below_1(&[0.001; 20])]
+    #[case::sum_above_1(&[0.1; 20])]
+    #[case::sum_above_1_large(&[1.1; 20])]
+    fn protein_creation_frequencies_wrong_sum_fails(#[case] freqs: &[f64]) {
+        assert_creation_error_frequencies_dont_sum_to_1::<WAG>(freqs);
+        assert_creation_error_frequencies_dont_sum_to_1::<HIVB>(freqs);
+        assert_creation_error_frequencies_dont_sum_to_1::<BLOSUM>(freqs);
+    }
+
+    fn assert_setter_error_frequencies_dont_sum_to_1<Q: QMatrix + Default>(freqs: &[f64]) {
+        let error = Q::default().set_freqs(frequencies!(&freqs)).unwrap_err();
+        assert_matches!(
+            error,
+            Error::SubstitutionModel(SubstitutionModelError::FrequencySum { name }) if name == Q::name()
+        );
+    }
+
+    #[rstest]
+    #[case::sum_below_1(&[0.001; 20])]
+    #[case::sum_above_1(&[0.1; 20])]
+    #[case::sum_above_1_large(&[1.1; 20])]
+    fn protein_setter_frequencies_wrong_sum_fails(#[case] freqs: &[f64]) {
+        assert_setter_error_frequencies_dont_sum_to_1::<WAG>(freqs);
+        assert_setter_error_frequencies_dont_sum_to_1::<HIVB>(freqs);
+        assert_setter_error_frequencies_dont_sum_to_1::<BLOSUM>(freqs);
+    }
+
+    fn assert_creation_error_degenerate_frequencies<Q: QMatrix>() {
+        for i in 0..PROTEIN_N {
+            let mut degenerate_freqs = vec![0.0; PROTEIN_N];
+            degenerate_freqs[i] = 1.0;
+            let error = Q::new(&degenerate_freqs, &[]).unwrap_err();
+
+            assert_matches!(
+                error,
+                Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies { name }) if name == Q::name()
+            );
+        }
+    }
+
+    #[test]
+    fn protein_creation_degenerate_frequencies_fail() {
+        assert_creation_error_degenerate_frequencies::<WAG>();
+        assert_creation_error_degenerate_frequencies::<HIVB>();
+        assert_creation_error_degenerate_frequencies::<BLOSUM>();
+    }
+
+    fn assert_setter_error_degenerate_frequencies<Q: QMatrix + Default>() {
+        for i in 0..PROTEIN_N {
+            let mut degenerate_freqs = vec![0.0; PROTEIN_N];
+            degenerate_freqs[i] = 1.0;
+            let error = Q::default()
+                .set_freqs(frequencies!(&degenerate_freqs))
+                .unwrap_err();
+
+            assert_matches!(
+                error,
+                Error::SubstitutionModel(SubstitutionModelError::DegenerateFrequencies { name }) if name == Q::name()
+            );
+        }
+    }
+
+    #[test]
+    fn protein_setter_degenerate_frequencies_fail() {
+        assert_setter_error_degenerate_frequencies::<WAG>();
+        assert_setter_error_degenerate_frequencies::<HIVB>();
+        assert_setter_error_degenerate_frequencies::<BLOSUM>();
     }
 }
