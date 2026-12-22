@@ -171,7 +171,7 @@ impl TKFModel for TKF91IndelModel {
             TKF91SearchParameters::Lambda => f64::EPSILON..=(self.mu() - f64::EPSILON),
             TKF91SearchParameters::Mu => (self.lambda() + f64::EPSILON)..=f64::MAX,
             TKF91SearchParameters::Ratio => f64::EPSILON..=(1.0 - f64::EPSILON),
-            TKF91SearchParameters::Rate => f64::EPSILON..=f64::MAX,
+            TKF91SearchParameters::Rate => f64::EPSILON..=(f64::MAX) / 2.0,
             _ => panic!("Invalid parameter index for TKF model: {param:?}"),
         }
     }
