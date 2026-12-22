@@ -202,6 +202,17 @@ macro_rules! bail {
             $crate::error::SubstitutionModelError::Other($err.to_string()),
         ))
     };
+    // Usage: bail!(EvolutionaryModel, InvalidParameter, "PIP", 0, -1.0, range)
+    (EvolutionaryModel, InvalidParameter, $name:expr, $index:expr, $value:expr, $range:expr) => {
+        return Err($crate::Error::EvolutionaryModel(
+            $crate::error::EvolutionaryModelError::InvalidParameter {
+                name: $name.to_string(),
+                index: $index,
+                value: $value,
+                range: $range,
+            },
+        ))
+    };
     // Usage: bail!(EvolutionaryModel, ParameterCount, "PIP", expected, actual)
     // Works for any `EvolutionaryModelError` variant with fields `name`, `expected` and `actual`.
     (EvolutionaryModel, $kind:ident, $name:expr, $expected:expr, $actual:expr) => {

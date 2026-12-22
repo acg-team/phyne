@@ -109,4 +109,12 @@ pub enum EvolutionaryModelError {
         expected: usize,
         actual: usize,
     },
+
+    #[error("{name}: invalid parameter value, {value} at index {index} is out of defined range [{:.2e}, {:.2e}]", range.start(), range.end())]
+    InvalidParameter {
+        name: String,
+        index: usize,
+        value: f64,
+        range: ParamRange,
+    },
 }
