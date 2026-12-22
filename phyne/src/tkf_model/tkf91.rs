@@ -211,7 +211,7 @@ mod private_tests {
     use assert_matches::assert_matches;
     use rstest::rstest;
 
-    use crate::Error;
+    use crate::{Error, EvolutionaryModelError};
 
     use super::*;
 
@@ -393,5 +393,37 @@ mod private_tests {
             model.param(usize::from(TKF91SearchParameters::Rate)),
             new_rate
         );
+    }
+
+    #[rstest]
+    #[case::ratio_one(TKF91SearchParameters::Ratio, 1.0)]
+    #[case::ratio_negative(TKF91SearchParameters::Ratio, -0.5)]
+    #[case::ratio_nan(TKF91SearchParameters::Ratio, f64::NAN)]
+    #[case::rate_zero(TKF91SearchParameters::Rate, 0.0)]
+    #[case::rate_infinite(TKF91SearchParameters::Rate, f64::INFINITY)]
+    #[case::rate_overflows_derived_params(TKF91SearchParameters::Rate, f64::MAX)]
+    #[case::lambda_equal_to_mu(TKF91SearchParameters::Lambda, 1.1)]
+    #[case::lambda_negative(TKF91SearchParameters::Lambda, -1.0)]
+    #[case::mu_equal_to_lambda(TKF91SearchParameters::Mu, 1.0)]
+    #[case::mu_nan(TKF91SearchParameters::Mu, f64::NAN)]
+    fn tkf91_set_invalid_param(#[case] param: TKF91SearchParameters, #[case] value: f64) {
+        let mut model = TKF91IndelModel::default();
+        let before = model.clone();
+        assert!(model.set_param(usize::from(param), value).is_err());
+        assert_eq!(model, before);
+    }
+
+    #[test]
+    fn tkf91_set_param_invalid_index() {
+        let mut model = TKF91IndelModel::default();
+        let before = model.clone();
+        let err = model
+            .set_param(TKF91_INTERNAL_PARAM_COUNT, 0.5)
+            .unwrap_err();
+        assert_matches!(
+            err,
+            Error::EvolutionaryModel(EvolutionaryModelError::ParameterCount { .. })
+        );
+        assert_eq!(model, before);
     }
 }

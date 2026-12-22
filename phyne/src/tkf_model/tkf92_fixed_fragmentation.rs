@@ -448,4 +448,20 @@ mod private_tests {
         // logl from simulation
         assert_relative_eq!(fragment_cost.logl(), -769.4115065236674, epsilon = 1e-10);
     }
+
+    #[rstest]
+    #[case::lambda_equal_to_mu(0, 1.1)]
+    #[case::lambda_zero(0, 0.0)]
+    #[case::mu_equal_to_lambda(1, 1.0)]
+    #[case::mu_nan(1, f64::NAN)]
+    #[case::r_zero(2, 0.0)]
+    #[case::r_one(2, 1.0)]
+    #[case::r_nan(2, f64::NAN)]
+    #[case::invalid_index(3, 0.5)]
+    fn fixed_fragmentation_set_invalid_param(#[case] idx: usize, #[case] value: f64) {
+        let mut model = TKF92FixedIndelModel::new(&[1.0, 1.1, 0.5], vec![3, 5]).unwrap();
+        let before = model.clone();
+        assert!(model.set_param(idx, value).is_err());
+        assert_eq!(model, before);
+    }
 }
