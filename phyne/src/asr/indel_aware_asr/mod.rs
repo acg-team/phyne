@@ -12,9 +12,9 @@ use crate::alphabets::GAP;
 use crate::asr::AncestralSequenceReconstruction;
 use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
+use crate::record;
 use crate::substitution_models::{QMatrix, SubstModel};
 use crate::tree::Tree;
-use crate::{aligned_seq, record};
 
 pub mod binary_gap_reconstruction;
 mod joint;
@@ -30,17 +30,17 @@ pub enum ReconstructionMode {
     Marginal,
 }
 
-pub struct FastML<Q: QMatrix> {
+pub struct IndelAwareASR<Q: QMatrix> {
     model: SubstModel<Q>,
     mode: ReconstructionMode,
 }
 
-pub struct FastMLNoIndelsDuringInference<Q: QMatrix> {
+pub struct IndelAgnosticASR<Q: QMatrix> {
     model: SubstModel<Q>,
     mode: ReconstructionMode,
 }
 
-impl<Q: QMatrix> FastMLNoIndelsDuringInference<Q> {
+impl<Q: QMatrix> IndelAgnosticASR<Q> {
     pub fn new(model: SubstModel<Q>) -> Self {
         Self {
             model,
@@ -54,7 +54,7 @@ impl<Q: QMatrix> FastMLNoIndelsDuringInference<Q> {
     }
 }
 
-impl<Q: QMatrix> FastML<Q> {
+impl<Q: QMatrix> IndelAwareASR<Q> {
     pub fn new(model: SubstModel<Q>) -> Self {
         Self {
             model,
@@ -72,7 +72,7 @@ fn selected_states<Q: QMatrix, AA: AncestralAlignment>(
     model: &SubstModel<Q>,
     mode: ReconstructionMode,
     phylo: &PhyloInfo<AA>,
-    gaps: Option<&[Vec<bool>]>,
+    respect_gaps: bool,
 ) -> Vec<Vec<usize>> {
     match mode {
         ReconstructionMode::Joint => {
@@ -81,7 +81,7 @@ fn selected_states<Q: QMatrix, AA: AncestralAlignment>(
                 model.freqs().as_slice(),
                 &precompute_log_transitions(model, &phylo.tree),
                 observations(phylo),
-                gaps,
+                respect_gaps,
             )
             .0
         }
@@ -91,22 +91,10 @@ fn selected_states<Q: QMatrix, AA: AncestralAlignment>(
             model.freqs().as_slice(),
             &precompute_log_transitions(model, &phylo.tree),
             observations(phylo),
-            gaps,
+            respect_gaps,
         )
         .assign_states(),
     }
-}
-
-fn gap_mask<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>) -> Vec<Vec<bool>> {
-    let mut gaps = vec![Vec::new(); phylo.tree.len()];
-    for node in phylo.tree.iter() {
-        let mapping = match node.idx {
-            crate::tree::NodeIdx::Leaf(_) => phylo.msa.leaf_map(&node.idx),
-            crate::tree::NodeIdx::Internal(_) => phylo.msa.ancestral_map(&node.idx),
-        };
-        gaps[usize::from(node.idx)] = mapping.iter().map(Option::is_none).collect();
-    }
-    gaps
 }
 
 // Even thought he character states include the leaves, they are not used here, may be good, may be bad, definitely is confusing
@@ -115,11 +103,6 @@ fn build_alignment<AA: AncestralAlignment>(
     states: Vec<Vec<usize>>,
 ) -> PhyloInfo<AA> {
     let mut records = Vec::with_capacity(phylo.tree.len());
-    for leaf in phylo.tree.leaves() {
-        let original = phylo.msa.seqs().record_by_id(&leaf.id);
-        let aligned = aligned_seq!(phylo.msa.leaf_map(&leaf.idx), original.seq());
-        records.push(record!(&leaf.id, original.desc(), &aligned));
-    }
     let alphabet = phylo.msa.seqs().alphabet();
     for node in phylo.tree.internals() {
         let idx = usize::from(node.idx);
@@ -140,7 +123,7 @@ fn build_alignment<AA: AncestralAlignment>(
         records.push(record!(&node.id, original.desc(), &sequence));
     }
     let sequences = Sequences::with_alphabet_unchecked(records, alphabet);
-    AA::from_aligned_with_ancestral_unchecked(sequences, phylo.tree)
+    AA::from_msa_with_ancestral_unchecked(phylo, sequences)
 }
 
 fn precompute_log_transitions<Q: QMatrix>(
@@ -172,10 +155,11 @@ fn observations<A: Alignment>(phylo: &PhyloInfo<A>) -> Vec<DMatrix<f64>> {
 }
 
 // only considers the gaps from the AA.
-impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA> for FastML<Q> {
+impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA>
+    for IndelAwareASR<Q>
+{
     fn reconstruct_ancestral_seqs_unchecked(&self, phylo: PhyloInfo<AA>) -> PhyloInfo<AA> {
-        let gaps = gap_mask(&phylo);
-        let states = selected_states(&self.model, self.mode, &phylo, Some(&gaps));
+        let states = selected_states(&self.model, self.mode, &phylo, true);
         build_alignment(phylo, states)
     }
 }
@@ -184,10 +168,10 @@ impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA>
 // Instead it treats gaps in leaves as missing characters and then applies the mask afterwards.
 // This does not respect the homology assumption and should only be used for model comparison
 impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA>
-    for FastMLNoIndelsDuringInference<Q>
+    for IndelAgnosticASR<Q>
 {
     fn reconstruct_ancestral_seqs_unchecked(&self, phylo: PhyloInfo<AA>) -> PhyloInfo<AA> {
-        let states = selected_states(&self.model, self.mode, &phylo, None);
+        let states = selected_states(&self.model, self.mode, &phylo, false);
         build_alignment(phylo, states)
     }
 }

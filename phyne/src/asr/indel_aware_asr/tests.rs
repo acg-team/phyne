@@ -4,6 +4,7 @@ use crate::alphabets::Alphabet;
 use crate::asr::indel_aware_asr::binary_gap_reconstruction::{GapEvent, IndelModel};
 use crate::parsimony_presence_absence::ParsimonyPresenceAbsence;
 use crate::substitution_models::{HKY, JC69};
+use crate::{aligned_seq, record};
 use approx::assert_relative_eq;
 use fixedbitset::FixedBitSet;
 
@@ -46,14 +47,14 @@ fn joint_and_marginal_match_all_sixteen_assignments() {
         model.freqs().as_slice(),
         &transitions,
         observations(&phylo),
-        None,
+        false,
     );
     let posterior = marginal::infer(
         &phylo,
         model.freqs().as_slice(),
         &transitions,
         observations(&phylo),
-        None,
+        false,
     );
     let root = usize::from(phylo.tree.root);
     let inner = usize::from(phylo.tree.iter().find(|n| n.id == "I").unwrap().idx);
@@ -103,11 +104,11 @@ fn gap_conditioning_blocks_evidence_but_both_variants_keep_output_gaps() {
     let phylo: PhyloInfo<MASA> = example(b"N", b"N", b"T", b"X", b"-");
     let model = SubstModel::<HKY>::new(&[0.1, 0.2, 0.3, 0.4], &[2.0]).unwrap();
     for mode in [ReconstructionMode::Joint, ReconstructionMode::Marginal] {
-        let indel_inference = FastML::new(model.clone())
+        let indel_inference = IndelAwareASR::new(model.clone())
             .with_mode(mode)
             .reconstruct_ancestral_seqs(phylo.clone())
             .unwrap();
-        let no_indel_inference = FastMLNoIndelsDuringInference::new(model.clone())
+        let no_indel_inference = IndelAgnosticASR::new(model.clone())
             .with_mode(mode)
             .reconstruct_ancestral_seqs(phylo.clone())
             .unwrap();
@@ -127,7 +128,7 @@ fn placeholders_are_ignored_and_leaf_records_are_preserved() {
     let first: PhyloInfo<MASA> = example(b"A-C", b"ATC", b"ATC", b"A-A", b"AAA");
     let second: PhyloInfo<MASA> = example(b"A-C", b"ATC", b"ATC", b"T-T", b"TTT");
     for mode in [ReconstructionMode::Joint, ReconstructionMode::Marginal] {
-        let asr = FastML::new(SubstModel::<JC69>::default()).with_mode(mode);
+        let asr = IndelAwareASR::new(SubstModel::<JC69>::default()).with_mode(mode);
         let output = asr.reconstruct_ancestral_seqs_unchecked(first.clone());
         let other = asr.reconstruct_ancestral_seqs_unchecked(second.clone());
         assert_eq!(ancestor(&output, "I"), b"A-C");
@@ -242,7 +243,7 @@ fn nested_gap_events_have_distinct_posteriors_and_masks() {
     assert_eq!(ancestor(&masked, "R"), b"XXXX");
     assert_eq!(ancestor(&masked, "I"), b"XX-X");
     for mode in [ReconstructionMode::Joint, ReconstructionMode::Marginal] {
-        let output = FastML::new(SubstModel::<JC69>::default())
+        let output = IndelAwareASR::new(SubstModel::<JC69>::default())
             .with_mode(mode)
             .reconstruct_ancestral_seqs(masked.clone())
             .unwrap();
@@ -256,21 +257,20 @@ fn root_gap_scores_the_inner_clade_and_single_leaf_independently() {
     let phylo: PhyloInfo<MASA> = example(b"A", b"C", b"G", b"X", b"-");
     let model = SubstModel::<HKY>::new(&[0.1, 0.2, 0.3, 0.4], &[2.0]).unwrap();
     let transitions = precompute_log_transitions(&model, &phylo.tree);
-    let gaps = gap_mask(&phylo);
     let prior = model.freqs();
     let (states, score) = joint::infer(
         &phylo,
         prior.as_slice(),
         &transitions,
         observations(&phylo),
-        Some(&gaps),
+        true,
     );
     let posterior = marginal::infer(
         &phylo,
         prior.as_slice(),
         &transitions,
         observations(&phylo),
-        Some(&gaps),
+        true,
     );
 
     // I starts with its own prior. The isolated leaf C contributes P(G).
@@ -358,7 +358,6 @@ fn inference_restarts_below_internal_gap() {
 
     let model = SubstModel::<HKY>::new(&[0.1, 0.2, 0.3, 0.4], &[2.0]).unwrap();
     let transitions = precompute_log_transitions(&model, &phylo.tree);
-    let gaps = gap_mask(&phylo);
     let prior = model.freqs();
 
     let (states, score) = joint::infer(
@@ -366,14 +365,14 @@ fn inference_restarts_below_internal_gap() {
         prior.as_slice(),
         &transitions,
         observations(&phylo),
-        Some(&gaps),
+        true,
     );
     let posterior = marginal::infer(
         &phylo,
         prior.as_slice(),
         &transitions,
         observations(&phylo),
-        Some(&gaps),
+        true,
     );
 
     let idx = |id: &str| usize::from(phylo.tree.iter().find(|n| n.id == id).unwrap().idx);
@@ -464,7 +463,7 @@ fn fastml_reference_tree() -> PhyloInfo<MASA> {
 fn gapped_alignment_matches_fastml_3_11() {
     let phylo = fastml_reference_tree();
     let reconstruct = |mode| {
-        FastMLNoIndelsDuringInference::new(SubstModel::<JC69>::default())
+        IndelAgnosticASR::new(SubstModel::<JC69>::default())
             .with_mode(mode)
             .reconstruct_ancestral_seqs(phylo.clone())
             .unwrap()
@@ -497,8 +496,8 @@ fn gapped_alignment_scores_match_exhaustive_jc69_calculation() {
     let model = SubstModel::<JC69>::default();
     let transitions = precompute_log_transitions(&model, &phylo.tree);
     let prior = [0.25; 4];
-    let (_, score) = joint::infer(&phylo, &prior, &transitions, observations(&phylo), None);
-    let posterior = marginal::infer(&phylo, &prior, &transitions, observations(&phylo), None);
+    let (_, score) = joint::infer(&phylo, &prior, &transitions, observations(&phylo), false);
+    let posterior = marginal::infer(&phylo, &prior, &transitions, observations(&phylo), false);
 
     // Enumerate all 4^7 assignments per site, taking the maximum or sum before logging.
     assert_relative_eq!(score, -170.666684014058, epsilon = 1e-9);
@@ -540,7 +539,7 @@ fn fastml_with_parsimony_presence_absence() {
     assert_eq!(ancestor(&masked, "R"), b"X--X");
 
     for mode in [ReconstructionMode::Joint, ReconstructionMode::Marginal] {
-        let output = FastML::new(SubstModel::<JC69>::default())
+        let output = IndelAwareASR::new(SubstModel::<JC69>::default())
             .with_mode(mode)
             .reconstruct_ancestral_seqs(masked.clone())
             .unwrap();

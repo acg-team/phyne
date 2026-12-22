@@ -1,10 +1,11 @@
 use nalgebra::DMatrix;
 
-use crate::alignment::Alignment;
+use crate::alignment::AncestralAlignment;
 use crate::asr::indel_aware_asr::upwards::{log_sum_exp, upward, Upward};
 use crate::asr::indel_aware_asr::ReconstructionMode;
 use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
+use crate::tree::NodeIdx;
 
 #[derive(Debug)]
 pub struct MarginalReconstruction {
@@ -38,12 +39,12 @@ impl MarginalReconstruction {
     }
 }
 
-pub(super) fn infer<A: Alignment>(
-    phylo: &PhyloInfo<A>,
+pub(super) fn infer<AA: AncestralAlignment>(
+    phylo: &PhyloInfo<AA>,
     prior: &[f64],
     transitions: &[ProbabilityMatrix],
     observations: Vec<DMatrix<f64>>,
-    gaps: Option<&[Vec<bool>]>,
+    respect_gaps: bool,
 ) -> MarginalReconstruction {
     let tree = &phylo.tree;
     let k = prior.len();
@@ -53,58 +54,69 @@ pub(super) fn infer<A: Alignment>(
         conditioned_scores,
         ..
     } = upward(
-        tree,
+        phylo,
         observations,
         transitions,
         ReconstructionMode::Marginal,
-        gaps,
+        respect_gaps,
     );
 
     let root = usize::from(tree.root);
     let log_prior: Vec<f64> = prior.iter().map(|p| p.ln()).collect();
 
-    let is_gap = |node: usize, site: usize| gaps.is_some_and(|g| g[node][site]);
-
     let mut outside = vec![DMatrix::from_element(k, sites, f64::NEG_INFINITY); tree.len()];
+
+    let is_gap = |node: &NodeIdx, site: usize| {
+        respect_gaps
+            && match node {
+                NodeIdx::Leaf(_) => phylo.msa.leaf_map(&node)[site].is_none(),
+                NodeIdx::Internal(_) => phylo.msa.ancestral_map(&node)[site].is_none(),
+            }
+    };
 
     // The tree root starts a component wherever a state is present.
     for site in 0..sites {
-        if !is_gap(root, site) {
+        if !is_gap(&tree.root, site) {
             outside[root].column_mut(site).copy_from_slice(&log_prior);
         }
     }
 
     // Calculate outside scores, restarting below gaps.
     for node_idx in tree.preorder() {
-        let parent = usize::from(node_idx);
         let children = tree.children(node_idx);
-
+        let idx_parent = usize::from(node_idx);
         if children.is_empty() {
             continue;
         }
 
-        let left = usize::from(&children[0]);
-        let right = usize::from(&children[1]);
+        let left = &children[0];
+        let right = &children[1];
 
         for (child, sibling) in [(left, right), (right, left)] {
-            let p = &transitions[child];
-            let context = &outside[parent] + &conditioned_scores[sibling];
+            let idx_child = usize::from(child);
+
+            let idx_sibling = usize::from(sibling);
+            let p = &transitions[idx_child];
+            let context = &outside[idx_parent] + &conditioned_scores[idx_sibling];
 
             for site in 0..sites {
                 if is_gap(child, site) {
                     continue;
                 }
 
-                if is_gap(parent, site) {
+                if is_gap(node_idx, site) {
                     // This child starts a new component.
-                    outside[child].column_mut(site).copy_from_slice(&log_prior);
+                    outside[idx_child]
+                        .column_mut(site)
+                        .copy_from_slice(&log_prior);
                     continue;
                 }
 
                 for child_state in 0..k {
-                    outside[child][(child_state, site)] = log_sum_exp((0..k).map(|parent_state| {
-                        context[(parent_state, site)] + p[(parent_state, child_state)]
-                    }));
+                    outside[idx_child][(child_state, site)] =
+                        log_sum_exp((0..k).map(|parent_state| {
+                            context[(parent_state, site)] + p[(parent_state, child_state)]
+                        }));
                 }
             }
         }
@@ -114,13 +126,13 @@ pub(super) fn infer<A: Alignment>(
 
     for node_idx in tree.preorder() {
         let idx = usize::from(node_idx);
-        let parent = tree.parent(node_idx).map(usize::from);
+        let parent = &tree.parent(node_idx);
 
         // Combine evidence from parent, sibling and itself
         subtree_scores[idx] += &outside[idx];
 
         for site in 0..sites {
-            if is_gap(idx, site) {
+            if is_gap(node_idx, site) {
                 // No letter distribution at an absent position.
                 subtree_scores[idx].column_mut(site).fill(0.0);
                 continue;

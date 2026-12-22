@@ -1,7 +1,9 @@
 //! Shared node-first upward traversal for joint and marginal reconstruction.
 use super::ReconstructionMode;
+use crate::alignment::{Alignment, AncestralAlignment};
 use crate::evolutionary_models::ProbabilityMatrix;
-use crate::tree::{NodeIdx::Leaf, Tree};
+use crate::phylo_info::PhyloInfo;
+use crate::tree::{NodeIdx, NodeIdx::Leaf};
 use nalgebra::DMatrix;
 
 // These are intermediate scores, not posterior probabilities. Joint parent_scores
@@ -12,13 +14,14 @@ pub(super) struct Upward {
     pub choices: Option<Vec<DMatrix<usize>>>,
 }
 
-pub(super) fn upward(
-    tree: &Tree,
+pub(super) fn upward<AA: AncestralAlignment>(
+    phylo: &PhyloInfo<AA>,
     observations: Vec<DMatrix<f64>>,
     transitions: &[ProbabilityMatrix],
     mode: ReconstructionMode,
-    gaps: Option<&[Vec<bool>]>,
+    respect_gaps: bool,
 ) -> Upward {
+    let tree = &phylo.tree;
     let root = usize::from(tree.root);
     let k = observations[root].nrows();
     let sites = observations[root].ncols();
@@ -35,12 +38,19 @@ pub(super) fn upward(
     let mut choices =
         (mode == ReconstructionMode::Joint).then(|| vec![DMatrix::zeros(k, sites); tree.len()]);
 
-    for node in tree.postorder() {
-        let idx = usize::from(node);
-        for child in tree.children(node) {
+    let is_gap = |node: &NodeIdx, site: usize| {
+        respect_gaps
+            && match node {
+                NodeIdx::Leaf(_) => phylo.msa.leaf_map(&node)[site].is_none(),
+                NodeIdx::Internal(_) => phylo.msa.ancestral_map(&node)[site].is_none(),
+            }
+    };
+    for node_idx in tree.postorder() {
+        let idx = usize::from(node_idx);
+        for child in tree.children(node_idx) {
             subtree_scores[idx] += &conditioned_scores[usize::from(child)];
         }
-        if *node == tree.root {
+        if *node_idx == tree.root {
             continue;
         }
         let p = &transitions[idx];
@@ -49,7 +59,7 @@ pub(super) fn upward(
         for site in 0..sites {
             // If there is a gap, Log(1): this subtree contributes no character evidence
             // to the parent at this site.
-            if gaps.is_some_and(|g| g[idx][site]) {
+            if is_gap(node_idx, site) {
                 conditioned_scores[idx].column_mut(site).fill(0.0);
                 continue;
             }
@@ -57,7 +67,7 @@ pub(super) fn upward(
             for parent in 0..k {
                 let scores =
                     (0..k).map(|state| p[(parent, state)] + subtree_scores[idx][(state, site)]);
-                if mode == ReconstructionMode::Joint && !matches!(node, Leaf(_)) {
+                if mode == ReconstructionMode::Joint && !matches!(node_idx, Leaf(_)) {
                     // for internal nodes, best values are selected
                     for (state, score) in scores.enumerate() {
                         if score > conditioned_scores[idx][(parent, site)] {
@@ -73,7 +83,7 @@ pub(super) fn upward(
         }
         // Joint traceback only needs choices and the root's inside scores.
         // Releasing other inside matrices keeps the shared pass memory-efficient.
-        if mode == ReconstructionMode::Joint && gaps.is_none() {
+        if mode == ReconstructionMode::Joint && respect_gaps {
             subtree_scores[idx] = DMatrix::zeros(0, 0);
         }
     }

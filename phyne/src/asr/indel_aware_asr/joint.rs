@@ -1,18 +1,19 @@
-use crate::alignment::Alignment;
+use crate::alignment::{Alignment, AncestralAlignment};
 use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
+use crate::tree::NodeIdx;
 use crate::tree::NodeIdx::Leaf;
 use nalgebra::DMatrix;
 
 use crate::asr::indel_aware_asr::upwards::{log_sum_exp, upward};
 use crate::asr::indel_aware_asr::ReconstructionMode;
 
-pub(super) fn infer<A: Alignment>(
-    phylo: &PhyloInfo<A>,
+pub(super) fn infer<AA: AncestralAlignment>(
+    phylo: &PhyloInfo<AA>,
     prior: &[f64],
     transitions: &[ProbabilityMatrix],
     observations: Vec<DMatrix<f64>>,
-    gaps: Option<&[Vec<bool>]>,
+    respect_gaps: bool,
 ) -> (Vec<Vec<usize>>, f64) {
     let tree = &phylo.tree;
     let root = usize::from(tree.root);
@@ -33,13 +34,21 @@ pub(super) fn infer<A: Alignment>(
 
     //upward pass, only root scores and characters are stored for the joint implementation
     let upward = upward(
-        tree,
+        phylo,
         observations,
         transitions,
         ReconstructionMode::Joint,
-        gaps,
+        respect_gaps,
     );
     let choices = upward.choices.as_ref().expect("Joint pass stores choices");
+
+    let is_gap = |node: &NodeIdx, site: usize| {
+        respect_gaps
+            && match node {
+                NodeIdx::Leaf(_) => phylo.msa.leaf_map(&node)[site].is_none(),
+                NodeIdx::Internal(_) => phylo.msa.ancestral_map(&node)[site].is_none(),
+            }
+    };
 
     for node_idx in tree.preorder() {
         let idx = usize::from(node_idx);
@@ -47,16 +56,14 @@ pub(super) fn infer<A: Alignment>(
 
         for site in 0..n_sites {
             // An absent character has no letter to reconstruct.
-            let is_gap = |node: usize| gaps.is_some_and(|g| g[node][site]);
-            if is_gap(idx) {
+            if is_gap(node_idx, site) {
                 continue;
             }
-
             // A present node starts a new component if it is the tree root
             // or its parent has no character at this site.
             let starts_component = match parent {
                 None => true,
-                Some(parent) => is_gap(parent),
+                Some(parent) => is_gap(&tree.parent(node_idx).unwrap(), site),
             };
 
             if starts_component {
