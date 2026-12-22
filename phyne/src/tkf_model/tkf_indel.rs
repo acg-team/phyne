@@ -123,6 +123,35 @@ pub trait TKFModel: Clone + Display {
     fn set_param(&mut self, idx: usize, value: f64) -> Result<()>;
     /// Used by [`TKFIndelCost`] which implements [`ModelSearchCost::param_range`].
     fn param_range(&self, idx: usize) -> ParamRange;
+
+    /// Bails if `idx` is not an index of one of the `count` parameters/axes of the given model.
+    fn valid_param_idx(idx: usize, count: usize) -> Result<()> {
+        if idx >= count {
+            bail!(
+                EvolutionaryModel,
+                ParameterCount,
+                Self::name(),
+                count,
+                idx.saturating_add(1)
+            );
+        }
+        Ok(())
+    }
+    /// Bails if `value` of the parameter with index `idx` is outside of its valid `range`
+    /// (this includes NaN values).
+    fn valid_param_value(idx: usize, value: f64, range: ParamRange) -> Result<()> {
+        if !range.contains(&value) {
+            bail!(
+                EvolutionaryModel,
+                InvalidParameter,
+                Self::name(),
+                idx,
+                value,
+                range
+            );
+        }
+        Ok(())
+    }
 }
 
 // TODO: link our paper once it is published. For now see original TKF92 paper: https://doi.org/10.1007/bf00163848
