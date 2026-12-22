@@ -1347,3 +1347,26 @@ fn pip_param_ranges() {
     assert_eq!(PIPModel::<K80>::param_range(1), PARAM_RANGE_POSITIVE);
     assert_eq!(PIPModel::<K80>::param_range(2), K80::param_range(0));
 }
+
+#[test]
+fn pip_extreme_rates_finite_q() {
+    let model = PIPModel::<GTR>::new(
+        &[
+            1.0 - 3.0 * f64::EPSILON,
+            f64::EPSILON,
+            f64::EPSILON,
+            f64::EPSILON,
+        ],
+        &[
+            f64::EPSILON,
+            f64::EPSILON,
+            f64::MAX,
+            f64::MAX,
+            f64::MAX,
+            f64::MAX,
+            f64::MAX,
+        ],
+    )
+    .unwrap();
+    assert!(model.q.iter().all(|&x| x.is_finite()));
+}
