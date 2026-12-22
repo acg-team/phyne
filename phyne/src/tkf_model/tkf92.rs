@@ -142,6 +142,10 @@ impl Default for TKF92IndelModel {
 }
 
 impl TKFModel for TKF92IndelModel {
+    fn name() -> &'static str {
+        "TKF92"
+    }
+
     fn lambda(&self) -> f64 {
         self.params[usize::from(TKF92SearchParameters::Lambda)]
     }

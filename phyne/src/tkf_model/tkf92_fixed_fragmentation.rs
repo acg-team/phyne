@@ -52,6 +52,10 @@ impl TKF92FixedIndelModel {
 
 #[cfg(test)]
 impl TKFModel for TKF92FixedIndelModel {
+    fn name() -> &'static str {
+        "TKF92"
+    }
+
     fn lambda(&self) -> f64 {
         self.params[usize::from(TKF92Parameters::Lambda)]
     }

@@ -101,6 +101,7 @@ pub(super) enum Event {
 /// [TKF92IndelModel](`crate::tkf_model::TKF92IndelModel`)).
 #[allow(clippy::upper_case_acronyms)]
 pub trait TKFModel: Clone + Display {
+    fn name() -> &'static str;
     fn lambda(&self) -> f64;
     fn mu(&self) -> f64;
     /// Returns the factor corresponding to an insertion event at the root.
