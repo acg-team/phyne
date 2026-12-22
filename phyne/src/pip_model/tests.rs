@@ -1287,3 +1287,63 @@ fn reconstruct_ancestral_seqs_arpip() {
     assert_eq!(phylo.msa.seq_count(), 3);
     assert_eq!(phylo.msa.ancestral_seqs().len(), 2);
 }
+
+#[rstest::rstest]
+#[case::zero_lambda(&[0.0, 1.0])]
+#[case::negative_mu(&[1.0, -1.0])]
+#[case::nan_lambda(&[f64::NAN, 1.0])]
+#[case::infinite_mu(&[1.0, f64::INFINITY])]
+fn pip_invalid_rates_on_creation(#[case] params: &[f64]) {
+    let err = PIPModel::<JC69>::with_default_substitution(params).unwrap_err();
+    assert!(matches!(
+        err,
+        Error::EvolutionaryModel(EvolutionaryModelError::InvalidParameter { .. })
+    ));
+    let err = PIPModel::<K80>::new(&EQUAL_DNA_FREQS, &[params[0], params[1], 2.0]).unwrap_err();
+    assert!(matches!(
+        err,
+        Error::EvolutionaryModel(EvolutionaryModelError::InvalidParameter { .. })
+    ));
+}
+
+#[test]
+fn pip_new_invalid_substitution_param() {
+    let err = PIPModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5, 0.5, -2.0]).unwrap_err();
+    assert!(matches!(err, Error::SubstitutionModel(_)));
+}
+
+#[rstest::rstest]
+#[case::negative_lambda(0, -1.0)]
+#[case::zero_mu(1, 0.0)]
+#[case::nan_mu(1, f64::NAN)]
+#[case::infinite_lambda(0, f64::INFINITY)]
+#[case::negative_kappa(2, -1.0)]
+#[case::nan_kappa(2, f64::NAN)]
+fn pip_set_invalid_param(#[case] param: usize, #[case] value: f64) {
+    let mut model = PIPModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5, 0.25, 2.0]).unwrap();
+    let before = model.clone();
+    assert!(model.set_param(param, value).is_err());
+    assert_eq!(model, before);
+}
+
+#[test]
+fn pip_set_param_index_out_of_range() {
+    let mut model = PIPModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5, 0.25, 2.0]).unwrap();
+    let err = model.set_param(3, 1.0).unwrap_err();
+    assert!(matches!(
+        err,
+        Error::EvolutionaryModel(EvolutionaryModelError::ParameterCount {
+            expected: 3,
+            actual: 4,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn pip_param_ranges() {
+    use crate::optimisers::PARAM_RANGE_POSITIVE;
+    assert_eq!(PIPModel::<K80>::param_range(0), PARAM_RANGE_POSITIVE);
+    assert_eq!(PIPModel::<K80>::param_range(1), PARAM_RANGE_POSITIVE);
+    assert_eq!(PIPModel::<K80>::param_range(2), K80::param_range(0));
+}
