@@ -1,19 +1,18 @@
-use crate::alignment::{Alignment, AncestralAlignment};
+use crate::alignment::{Alignment, Mapping};
 use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
-use crate::tree::NodeIdx;
 use crate::tree::NodeIdx::Leaf;
 use nalgebra::DMatrix;
 
 use crate::asr::indel_aware_asr::upwards::{log_sum_exp, upward};
 use crate::asr::indel_aware_asr::ReconstructionMode;
 
-pub(super) fn infer<AA: AncestralAlignment>(
-    phylo: &PhyloInfo<AA>,
+pub(super) fn infer<A: Alignment>(
+    phylo: &PhyloInfo<A>,
     prior: &[f64],
     transitions: &[ProbabilityMatrix],
     observations: Vec<DMatrix<f64>>,
-    respect_gaps: bool,
+    gaps: Option<&Vec<&Mapping>>,
 ) -> (Vec<Vec<usize>>, f64) {
     let tree = &phylo.tree;
     let root = usize::from(tree.root);
@@ -22,6 +21,8 @@ pub(super) fn infer<AA: AncestralAlignment>(
 
     let mut ideal_chars = vec![vec![0usize; n_sites]; tree.len()];
     let mut total_score = 0.0;
+
+    let is_gap = |node: usize, site: usize| gaps.is_some_and(|maps| maps[node][site].is_none());
 
     // assign leaf states, if ambiguous will use first state.
     // TODO: figure out if this makes sense
@@ -34,21 +35,13 @@ pub(super) fn infer<AA: AncestralAlignment>(
 
     //upward pass, only root scores and characters are stored for the joint implementation
     let upward = upward(
-        phylo,
+        tree,
         observations,
         transitions,
         ReconstructionMode::Joint,
-        respect_gaps,
+        gaps,
     );
     let choices = upward.choices.as_ref().expect("Joint pass stores choices");
-
-    let is_gap = |node: &NodeIdx, site: usize| {
-        respect_gaps
-            && match node {
-                NodeIdx::Leaf(_) => phylo.msa.leaf_map(&node)[site].is_none(),
-                NodeIdx::Internal(_) => phylo.msa.ancestral_map(&node)[site].is_none(),
-            }
-    };
 
     for node_idx in tree.preorder() {
         let idx = usize::from(node_idx);
@@ -56,14 +49,15 @@ pub(super) fn infer<AA: AncestralAlignment>(
 
         for site in 0..n_sites {
             // An absent character has no letter to reconstruct.
-            if is_gap(node_idx, site) {
+            if is_gap(idx, site) {
                 continue;
             }
+
             // A present node starts a new component if it is the tree root
             // or its parent has no character at this site.
             let starts_component = match parent {
                 None => true,
-                Some(parent) => is_gap(&tree.parent(node_idx).unwrap(), site),
+                Some(parent) => is_gap(parent, site),
             };
 
             if starts_component {

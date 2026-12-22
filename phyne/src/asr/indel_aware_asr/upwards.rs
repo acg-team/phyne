@@ -1,9 +1,8 @@
 //! Shared node-first upward traversal for joint and marginal reconstruction.
 use super::ReconstructionMode;
-use crate::alignment::{Alignment, AncestralAlignment};
+use crate::alignment::Mapping;
 use crate::evolutionary_models::ProbabilityMatrix;
-use crate::phylo_info::PhyloInfo;
-use crate::tree::{NodeIdx, NodeIdx::Leaf};
+use crate::tree::{NodeIdx::Leaf, Tree};
 use nalgebra::DMatrix;
 
 // These are intermediate scores, not posterior probabilities. Joint parent_scores
@@ -14,14 +13,13 @@ pub(super) struct Upward {
     pub choices: Option<Vec<DMatrix<usize>>>,
 }
 
-pub(super) fn upward<AA: AncestralAlignment>(
-    phylo: &PhyloInfo<AA>,
+pub(super) fn upward(
+    tree: &Tree,
     observations: Vec<DMatrix<f64>>,
     transitions: &[ProbabilityMatrix],
     mode: ReconstructionMode,
-    respect_gaps: bool,
+    gaps: Option<&Vec<&Mapping>>,
 ) -> Upward {
-    let tree = &phylo.tree;
     let root = usize::from(tree.root);
     let k = observations[root].nrows();
     let sites = observations[root].ncols();
@@ -38,13 +36,8 @@ pub(super) fn upward<AA: AncestralAlignment>(
     let mut choices =
         (mode == ReconstructionMode::Joint).then(|| vec![DMatrix::zeros(k, sites); tree.len()]);
 
-    let is_gap = |node: &NodeIdx, site: usize| {
-        respect_gaps
-            && match node {
-                NodeIdx::Leaf(_) => phylo.msa.leaf_map(&node)[site].is_none(),
-                NodeIdx::Internal(_) => phylo.msa.ancestral_map(&node)[site].is_none(),
-            }
-    };
+    let is_gap = |node: usize, site: usize| gaps.is_some_and(|maps| maps[node][site].is_none());
+
     for node_idx in tree.postorder() {
         let idx = usize::from(node_idx);
         for child in tree.children(node_idx) {
@@ -59,7 +52,7 @@ pub(super) fn upward<AA: AncestralAlignment>(
         for site in 0..sites {
             // If there is a gap, Log(1): this subtree contributes no character evidence
             // to the parent at this site.
-            if is_gap(node_idx, site) {
+            if is_gap(usize::from(node_idx), site) {
                 conditioned_scores[idx].column_mut(site).fill(0.0);
                 continue;
             }
@@ -83,7 +76,7 @@ pub(super) fn upward<AA: AncestralAlignment>(
         }
         // Joint traceback only needs choices and the root's inside scores.
         // Releasing other inside matrices keeps the shared pass memory-efficient.
-        if mode == ReconstructionMode::Joint && respect_gaps {
+        if mode == ReconstructionMode::Joint && gaps.is_none() {
             subtree_scores[idx] = DMatrix::zeros(0, 0);
         }
     }

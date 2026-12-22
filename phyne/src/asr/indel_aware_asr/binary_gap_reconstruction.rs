@@ -98,7 +98,7 @@ impl IndelModel {
         for node in tree.iter() {
             transitions[usize::from(node.idx)] = self.transition(node.blen).map(|p| p.ln());
         }
-        let posterior = marginal::infer(phylo, &self.prior(), &transitions, observations, false);
+        let posterior = marginal::infer(phylo, &self.prior(), &transitions, observations, None);
         let gap_states = posterior.assign_states();
 
         for node in tree.internals() {
