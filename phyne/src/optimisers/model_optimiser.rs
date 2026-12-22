@@ -186,6 +186,7 @@ mod tests {
     use crate::substitution_models::{
         dna_models::GTR, protein_models::WAG, SubstModel, SubstitutionCostBuilder as SCB,
     };
+    use crate::tkf_model::{TKF91IndelModel, TKF92IndelModel, TKFIndelCostBuilder};
 
     use super::*;
 
@@ -251,5 +252,72 @@ mod tests {
 
         assert!(opt.optimise_frequencies().is_ok());
         assert_eq!(opt.c.freqs().view((0, 0), (20, 1)), opt.c.empirical_freqs());
+    }
+
+    /// Probes outside of the valid range are rejected and do not modify the model, so that
+    /// a cost is never reported for a value other than the one that was probed.
+    #[rstest::rstest]
+    #[case::below(-1.0)]
+    #[case::above(10.0)]
+    #[case::far_above(f64::MAX)]
+    fn param_optimiser_rejects_out_of_range_probes(#[case] probe: f64) {
+        let fldr = Path::new("./data/pip/arpip/");
+        let phylo = PIB::with_attrs(fldr.join("msa.fasta"), fldr.join("tree.nwk"))
+            .build_with_ancestors()
+            .unwrap();
+
+        let model = TKF92IndelModel::new(&[0.5, 1.0, 0.5]).unwrap();
+        let cost = TKFIndelCostBuilder::new(model, phylo).build();
+        let r_idx = 2;
+        let optimiser = ParamOptimiser {
+            cost: RefCell::new(cost),
+            param: r_idx,
+        };
+        assert!(optimiser.cost(&probe).is_err());
+        assert_eq!(optimiser.cost.borrow().param(r_idx), 0.5);
+    }
+
+    /// The reported costs have to match the cost of the final model and never decrease.
+    fn assert_costs_consistent<C: ModelSearchCost>(result: &ModelOptimisationResult<C>) {
+        assert!(result.final_cost.is_finite());
+        assert_eq!(result.final_cost, ModelSearchCost::cost(&result.cost));
+        assert!(result.costs.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    /// TKF models accept initial values that are outside of the ranges searched by the optimiser.
+    #[test]
+    fn optimise_tkf91_with_initial_ratio_below_search_range() {
+        let fldr = Path::new("./data/pip/arpip/");
+        let phylo = PIB::with_attrs(fldr.join("msa.fasta"), fldr.join("tree.nwk"))
+            .build_with_ancestors()
+            .unwrap();
+
+        let model = TKF91IndelModel::new(&[1e-20, 1.0]).unwrap();
+        let cost = TKFIndelCostBuilder::new(model, phylo).build();
+        assert!(!cost.param_range(0).contains(&cost.param(0)));
+
+        let result = ModelOptimiser::new(cost, FrequencyOptimisation::Fixed)
+            .run()
+            .unwrap();
+        assert_costs_consistent(&result);
+        assert!(result.cost.param_range(0).contains(&result.cost.param(0)));
+    }
+
+    #[test]
+    fn optimise_tkf92_with_initial_r_below_search_range() {
+        let fldr = Path::new("./data/pip/arpip/");
+        let phylo = PIB::with_attrs(fldr.join("msa.fasta"), fldr.join("tree.nwk"))
+            .build_with_ancestors()
+            .unwrap();
+
+        let model = TKF92IndelModel::new(&[0.5, 1.0, 1e-20]).unwrap();
+        let cost = TKFIndelCostBuilder::new(model, phylo).build();
+        assert!(!cost.param_range(2).contains(&cost.param(2)));
+
+        let result = ModelOptimiser::new(cost, FrequencyOptimisation::Fixed)
+            .run()
+            .unwrap();
+        assert_costs_consistent(&result);
+        assert!(result.cost.param_range(2).contains(&result.cost.param(2)));
     }
 }
