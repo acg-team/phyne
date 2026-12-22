@@ -41,19 +41,28 @@ fn joint_and_marginal_match_all_sixteen_assignments() {
     let phylo: PhyloInfo<MASA> = example(b"A", b"C", b"G", b"X", b"X");
     let model = SubstModel::<HKY>::new(&[0.1, 0.2, 0.3, 0.4], &[2.0]).unwrap();
     let transitions = precompute_log_transitions(&model, &phylo.tree);
-    let (states, score) = joint::infer(
-        &phylo,
-        model.freqs().as_slice(),
-        &transitions,
+    let upwards_joint = upwards::upward(
+        &phylo.tree,
         observations(&phylo),
+        &transitions,
+        ReconstructionMode::Joint,
         None,
     );
-    let posterior = marginal::infer(
+    let upwards_marginal = upwards::upward(
+        &phylo.tree,
+        observations(&phylo),
+        &transitions,
+        ReconstructionMode::Marginal,
+        None,
+    );
+
+    let (states, score) = joint::downwards(&phylo, model.freqs().as_slice(), None, upwards_joint);
+    let posterior = marginal::downwards(
         &phylo,
         model.freqs().as_slice(),
         &transitions,
-        observations(&phylo),
         None,
+        upwards_marginal,
     );
     let root = usize::from(phylo.tree.root);
     let inner = usize::from(phylo.tree.iter().find(|n| n.id == "I").unwrap().idx);
@@ -258,19 +267,28 @@ fn root_gap_scores_the_inner_clade_and_single_leaf_independently() {
     let transitions = precompute_log_transitions(&model, &phylo.tree);
     let gaps = gap_mask(&phylo);
     let prior = model.freqs();
-    let (states, score) = joint::infer(
-        &phylo,
-        prior.as_slice(),
-        &transitions,
+    let upwards_joint = upwards::upward(
+        &phylo.tree,
         observations(&phylo),
+        &transitions,
+        ReconstructionMode::Joint,
         Some(&gaps),
     );
-    let posterior = marginal::infer(
+    let upwards_marginal = upwards::upward(
+        &phylo.tree,
+        observations(&phylo),
+        &transitions,
+        ReconstructionMode::Marginal,
+        Some(&gaps),
+    );
+
+    let (states, score) = joint::downwards(&phylo, prior.as_slice(), Some(&gaps), upwards_joint);
+    let posterior = marginal::downwards(
         &phylo,
         prior.as_slice(),
         &transitions,
-        observations(&phylo),
         Some(&gaps),
+        upwards_marginal,
     );
 
     // I starts with its own prior. The isolated leaf C contributes P(G).
@@ -361,21 +379,29 @@ fn inference_restarts_below_internal_gap() {
     let gaps = gap_mask(&phylo);
     let prior = model.freqs();
 
-    let (states, score) = joint::infer(
-        &phylo,
-        prior.as_slice(),
-        &transitions,
+    let upwards_joint = upwards::upward(
+        &phylo.tree,
         observations(&phylo),
+        &transitions,
+        ReconstructionMode::Joint,
         Some(&gaps),
     );
-    let posterior = marginal::infer(
-        &phylo,
-        prior.as_slice(),
-        &transitions,
+    let upwards_marginal = upwards::upward(
+        &phylo.tree,
         observations(&phylo),
+        &transitions,
+        ReconstructionMode::Marginal,
         Some(&gaps),
     );
 
+    let (states, score) = joint::downwards(&phylo, prior.as_slice(), Some(&gaps), upwards_joint);
+    let posterior = marginal::downwards(
+        &phylo,
+        prior.as_slice(),
+        &transitions,
+        Some(&gaps),
+        upwards_marginal,
+    );
     let idx = |id: &str| usize::from(phylo.tree.iter().find(|n| n.id == id).unwrap().idx);
     let alphabet = Alphabet::dna();
     let a = alphabet.index(&b'A');
@@ -497,9 +523,29 @@ fn gapped_alignment_scores_match_exhaustive_jc69_calculation() {
     let model = SubstModel::<JC69>::default();
     let transitions = precompute_log_transitions(&model, &phylo.tree);
     let prior = [0.25; 4];
-    let (_, score) = joint::infer(&phylo, &prior, &transitions, observations(&phylo), None);
-    let posterior = marginal::infer(&phylo, &prior, &transitions, observations(&phylo), None);
+    let upwards_joint = upwards::upward(
+        &phylo.tree,
+        observations(&phylo),
+        &transitions,
+        ReconstructionMode::Joint,
+        None,
+    );
+    let upwards_marginal = upwards::upward(
+        &phylo.tree,
+        observations(&phylo),
+        &transitions,
+        ReconstructionMode::Marginal,
+        None,
+    );
 
+    let (_, score) = joint::downwards(&phylo, prior.as_slice(), None, upwards_joint);
+    let posterior = marginal::downwards(
+        &phylo,
+        prior.as_slice(),
+        &transitions,
+        None,
+        upwards_marginal,
+    );
     // Enumerate all 4^7 assignments per site, taking the maximum or sum before logging.
     assert_relative_eq!(score, -170.666684014058, epsilon = 1e-9);
     assert_relative_eq!(posterior.log_likelihood, -148.053715894376, epsilon = 1e-9);

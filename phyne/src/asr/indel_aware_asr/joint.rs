@@ -1,46 +1,23 @@
 use crate::alignment::{Alignment, Mapping};
-use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
 use crate::tree::NodeIdx::Leaf;
-use nalgebra::DMatrix;
 
-use crate::asr::indel_aware_asr::upwards::{log_sum_exp, upward};
-use crate::asr::indel_aware_asr::ReconstructionMode;
+use crate::asr::indel_aware_asr::upwards::{log_sum_exp, Upward};
 
-pub(super) fn infer<A: Alignment>(
+pub(super) fn downwards<A: Alignment>(
     phylo: &PhyloInfo<A>,
     prior: &[f64],
-    transitions: &[ProbabilityMatrix],
-    observations: Vec<DMatrix<f64>>,
     gaps: Option<&Vec<&Mapping>>,
+    upward: Upward,
 ) -> (Vec<Vec<usize>>, f64) {
     let tree = &phylo.tree;
-    let root = usize::from(tree.root);
     let n_char = prior.len();
-    let n_sites = observations[root].ncols();
+    let n_sites = phylo.msa.len();
 
     let mut ideal_chars = vec![vec![0usize; n_sites]; tree.len()];
     let mut total_score = 0.0;
 
     let is_gap = |node: usize, site: usize| gaps.is_some_and(|maps| maps[node][site].is_none());
-
-    // assign leaf states, if ambiguous will use first state.
-    // TODO: figure out if this makes sense
-    for idx in tree.internals().len()..observations.len() {
-        ideal_chars[idx] = observations[idx]
-            .column_iter()
-            .map(|column| column.imax())
-            .collect();
-    }
-
-    //upward pass, only root scores and characters are stored for the joint implementation
-    let upward = upward(
-        tree,
-        observations,
-        transitions,
-        ReconstructionMode::Joint,
-        gaps,
-    );
     let choices = upward.choices.as_ref().expect("Joint pass stores choices");
 
     for node_idx in tree.preorder() {

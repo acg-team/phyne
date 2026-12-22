@@ -1,8 +1,7 @@
 use nalgebra::DMatrix;
 
 use crate::alignment::{Alignment, Mapping};
-use crate::asr::indel_aware_asr::upwards::{log_sum_exp, upward, Upward};
-use crate::asr::indel_aware_asr::ReconstructionMode;
+use crate::asr::indel_aware_asr::upwards::{log_sum_exp, Upward};
 use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
 
@@ -38,29 +37,19 @@ impl MarginalReconstruction {
     }
 }
 
-pub(super) fn infer<A: Alignment>(
+pub(super) fn downwards<A: Alignment>(
     phylo: &PhyloInfo<A>,
     prior: &[f64],
     transitions: &[ProbabilityMatrix],
-    observations: Vec<DMatrix<f64>>,
     gaps: Option<&Vec<&Mapping>>,
+    upward: Upward,
 ) -> MarginalReconstruction {
+    let conditioned_scores = upward.conditioned_scores;
+    let mut subtree_scores = upward.subtree_scores;
     let tree = &phylo.tree;
     let k = prior.len();
-    let sites = observations[usize::from(tree.root)].ncols();
-    let Upward {
-        mut subtree_scores,
-        conditioned_scores,
-        ..
-    } = upward(
-        tree,
-        observations,
-        transitions,
-        ReconstructionMode::Marginal,
-        gaps,
-    );
-
     let root = usize::from(tree.root);
+    let sites = subtree_scores[root].ncols();
     let log_prior: Vec<f64> = prior.iter().map(|p| p.ln()).collect();
 
     let is_gap = |node: usize, site: usize| gaps.is_some_and(|maps| maps[node][site].is_none());

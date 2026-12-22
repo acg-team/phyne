@@ -74,26 +74,18 @@ fn selected_states<Q: QMatrix, AA: AncestralAlignment>(
     phylo: &PhyloInfo<AA>,
     gaps: Option<&Vec<&Mapping>>,
 ) -> Vec<Vec<usize>> {
+    let transitions = &precompute_log_transitions(model, &phylo.tree);
+    let upward = upwards::upward(&phylo.tree, observations(phylo), transitions, mode, gaps);
+
     match mode {
         ReconstructionMode::Joint => {
-            joint::infer(
-                phylo,
-                model.freqs().as_slice(),
-                &precompute_log_transitions(model, &phylo.tree),
-                observations(phylo),
-                gaps,
-            )
-            .0
+            joint::downwards(phylo, model.freqs().as_slice(), gaps, upward).0
         }
         // marginal probabilities still need to get evaluated to pick the best state each in order to build AA
-        ReconstructionMode::Marginal => marginal::infer(
-            phylo,
-            model.freqs().as_slice(),
-            &precompute_log_transitions(model, &phylo.tree),
-            observations(phylo),
-            gaps,
-        )
-        .assign_states(),
+        ReconstructionMode::Marginal => {
+            marginal::downwards(phylo, model.freqs().as_slice(), transitions, gaps, upward)
+                .assign_states()
+        }
     }
 }
 

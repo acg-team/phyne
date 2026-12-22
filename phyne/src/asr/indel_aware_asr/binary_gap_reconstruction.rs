@@ -6,9 +6,11 @@ use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
 use crate::{bail, Result};
 
+use super::ReconstructionMode;
 use crate::alphabets::{AMB_CHAR, GAP};
 use crate::asr::indel_aware_asr::marginal;
 use crate::asr::indel_aware_asr::marginal::MarginalReconstruction;
+use crate::asr::indel_aware_asr::upwards::upward;
 use crate::asr::AncestralSequenceReconstruction;
 use crate::record;
 
@@ -98,7 +100,14 @@ impl IndelModel {
         for node in tree.iter() {
             transitions[usize::from(node.idx)] = self.transition(node.blen).map(|p| p.ln());
         }
-        let posterior = marginal::infer(phylo, &self.prior(), &transitions, observations, None);
+        let upward = upward(
+            &phylo.tree,
+            observations,
+            &transitions,
+            ReconstructionMode::Marginal,
+            None,
+        );
+        let posterior = marginal::downwards(phylo, &self.prior(), &transitions, None, upward);
         let gap_states = posterior.assign_states();
 
         for node in tree.internals() {
