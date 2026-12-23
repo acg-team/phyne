@@ -1,3 +1,13 @@
+//! Infers ancestral gap masks from maximal runs of gaps in aligned leaves.
+//!
+//! Each distinct interval is a binary character. State 0 means the event is
+//! absent and state 1 means it is present. A single event can span several
+//! alignment columns. Event probabilities remain separate even when their
+//! intervals overlap in the final mask.
+//!
+//! Warning! This approach for gap reconstruction does not respect homology paths
+//! and is included for legacy reasons only.
+
 use fixedbitset::FixedBitSet;
 use nalgebra::{DMatrix, Vector2};
 
@@ -13,12 +23,10 @@ use crate::phylo_info::PhyloInfo;
 use crate::record;
 use crate::{bail, Result};
 
-/// Fixed rates per unit of tree branch length. State 0 = gap event absent;
-/// state 1 = gap event present. These are rates of binary gap-event evolution,
-/// not parameters of a full sequence-length insertion/deletion process.
+/// Two-state model of gap gain and loss per unit of branch length.
 ///
-///
-/// TODO: move to separate file, make smth smth that you can use new indel model and make parameters private otherwise
+/// The stationary probability of presence is `gain / (gain + loss)`. The model
+/// scores observed intervals independently and does not model sequence length.
 #[derive(Clone, Copy, Debug)]
 pub struct IndelModel {
     gain: f64,
@@ -48,6 +56,8 @@ impl IndelModel {
         [self.loss / total, self.gain / total]
     }
 
+    /// Returns linear transition probabilities over a branch of length `time`.
+    /// Rows index parent states and columns index child states.
     fn transition(self, time: f64) -> ProbabilityMatrix {
         let pi = self.prior();
         // expm1 retains precision on very short branches.
@@ -155,6 +165,7 @@ pub struct GapEvent {
     pub end: usize,
 }
 
+/// Binary event estimates and the corresponding alignment masks.
 #[derive(Debug)]
 pub struct IndelReconstruction {
     /// One binary character per distinct observed gap interval.
@@ -167,6 +178,7 @@ pub struct IndelReconstruction {
     pub posterior: MarginalReconstruction,
 }
 
+/// Collects maximal half-open intervals of missing positions in alignment order.
 fn gap_runs(present: &Mapping) -> Vec<GapEvent> {
     let mut runs = Vec::new();
     let mut site = 0;
@@ -210,10 +222,6 @@ fn event_encoding(runs: &[GapEvent], event: GapEvent) -> Vector2<f64> {
 }
 
 impl<A: Alignment, AA: AncestralAlignment> AncestralSequenceReconstruction<A, AA> for IndelModel {
-    fn reconstruct_ancestral_seqs(&self, phylo: PhyloInfo<A>) -> Result<PhyloInfo<AA>> {
-        Ok(self.reconstruct_ancestral_seqs_unchecked(phylo))
-    }
-
     fn reconstruct_ancestral_seqs_unchecked(&self, phylo: PhyloInfo<A>) -> PhyloInfo<AA> {
         let ancestral_seqs = self.get_ancestral_records(&phylo);
         AA::from_msa_with_ancestral_unchecked(phylo, ancestral_seqs)

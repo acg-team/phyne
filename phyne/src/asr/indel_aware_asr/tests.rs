@@ -1,3 +1,8 @@
+//! Regression tests for letter inference, event coding and gap masks.
+//!
+//! Small trees allow direct enumeration of ancestral states. The larger
+//! fixture checks reconstructed sequences and likelihoods against reference values.
+
 use super::*;
 use crate::aligned_seq;
 use crate::alignment::{Alignment, AncestralAlignment, MASA, MSA};
@@ -8,6 +13,7 @@ use crate::substitution_models::{HKY, JC69};
 use approx::assert_relative_eq;
 use fixedbitset::FixedBitSet;
 
+/// Builds the DNA tree `((A, B)I, C)R` with supplied aligned ancestral records.
 #[cfg(test)]
 fn example<AA: AncestralAlignment>(
     a: &[u8],
@@ -30,6 +36,7 @@ fn example<AA: AncestralAlignment>(
     .unwrap()
 }
 
+/// Restores alignment gaps in the ancestral record identified by `id`.
 #[cfg(test)]
 fn ancestor<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>, id: &str) -> Vec<u8> {
     let node = phylo.tree.iter().find(|node| node.id == id).unwrap();
@@ -100,6 +107,7 @@ fn joint_and_marginal_match_all_sixteen_assignments() {
     }
 }
 
+/// Isolates the effect of a root gap while holding the output mask fixed.
 #[test]
 fn gap_conditioning_blocks_evidence_but_both_variants_keep_output_gaps() {
     let phylo: PhyloInfo<MASA> = example(b"N", b"N", b"T", b"X", b"-");
@@ -124,6 +132,7 @@ fn gap_conditioning_blocks_evidence_but_both_variants_keep_output_gaps() {
     }
 }
 
+/// Varies ancestral placeholders and checks that leaf sequences and descriptions survive.
 #[test]
 fn placeholders_are_ignored_and_leaf_records_are_preserved() {
     let first: PhyloInfo<MASA> = example(b"A-C", b"ATC", b"ATC", b"A-A", b"AAA");
@@ -150,6 +159,7 @@ fn placeholders_are_ignored_and_leaf_records_are_preserved() {
     }
 }
 
+/// Checks a two-leaf event against the two possible root states.
 #[test]
 fn indel_event_posterior_matches_binary_formula_and_output_mask() {
     let phylo = MSA::from_aligned(
@@ -184,6 +194,7 @@ fn indel_event_posterior_matches_binary_formula_and_output_mask() {
     assert_eq!(ancestor(&output, "R"), b"X--X");
 }
 
+/// Checks that an empty event set leaves every ancestral position ambiguous.
 #[test]
 fn indel_step_with_no_events_produces_placeholders() {
     let phylo = MSA::from_aligned(
@@ -198,6 +209,7 @@ fn indel_step_with_no_events_produces_placeholders() {
     assert_eq!(ancestor(&output, "R"), b"XX");
 }
 
+/// Checks that an enclosing gap leaves the shorter event unknown at that leaf.
 #[test]
 fn nested_gap_events_have_distinct_posteriors_and_masks() {
     let phylo = MSA::from_aligned(
@@ -253,6 +265,7 @@ fn nested_gap_events_have_distinct_posteriors_and_masks() {
     }
 }
 
+/// Checks that a root gap gives the isolated leaf its own prior contribution.
 #[test]
 fn root_gap_scores_the_inner_clade_and_single_leaf_independently() {
     let phylo: PhyloInfo<MASA> = example(b"A", b"C", b"G", b"X", b"-");
@@ -304,6 +317,7 @@ fn root_gap_scores_the_inner_clade_and_single_leaf_independently() {
     }
 }
 
+/// Checks that distinct overlapping events retain separate columns and share mask bits.
 #[test]
 fn overlapping_events_are_unioned_only_in_the_ancestral_mask() {
     let phylo = MSA::from_aligned(
@@ -339,6 +353,7 @@ fn overlapping_events_are_unioned_only_in_the_ancestral_mask() {
     }
 }
 
+/// Checks independent priors and scores on both sides of an internal gap.
 #[test]
 fn inference_restarts_below_internal_gap() {
     let phylo: PhyloInfo<MASA> = MASA::from_aligned_with_ancestral(
@@ -460,6 +475,7 @@ fn fastml_reference_tree() -> PhyloInfo<MASA> {
     .unwrap()
 }
 
+/// Compares joint and marginal ancestral sequences in agnostic inference with FastML 3.11 output.
 #[test]
 fn gapped_alignment_matches_fastml_3_11() {
     let phylo = fastml_reference_tree();
@@ -491,6 +507,8 @@ fn gapped_alignment_matches_fastml_3_11() {
     }
 }
 
+/// Checks scores against exhaustive JC69 reference values and tests a node
+/// whose descendants supply no letter evidence at one site.
 #[test]
 fn gapped_alignment_scores_match_exhaustive_jc69_calculation() {
     let phylo = fastml_reference_tree();
@@ -529,8 +547,9 @@ fn gapped_alignment_scores_match_exhaustive_jc69_calculation() {
     }
 }
 
+/// Checks that both inference modes preserve a mask inferred by parsimony.
 #[test]
-fn indelawareasr_with_parsimony_presence_absence() {
+fn indel_aware_asr_with_parsimony_presence_absence() {
     let phylo = MSA::from_aligned(
         Sequences::new_unchecked(vec![
             record!("A", None, b"AT-C"),

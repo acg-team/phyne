@@ -1,9 +1,20 @@
-//TODO: add gamma rates / branch-and-bound
-// allow rates to vary among gap events
-// fastml also includes optimizing branch lengths
-// also offers posterior sequence sampling and lists of alternative ancestral sequences
-// implement parsimony_presence_absence implementation for indel handling
-// test against FastML paper's example data and results
+//! Ancestral sequence reconstruction with a supplied alignment of ancestral gaps.
+//!
+//! Both reconstructors preserve leaf records and write gaps wherever the ancestral
+//! mapping has no position. They differ in how gaps affect letter inference.
+//!
+//! * [`IndelAwareASR`] re-roots sites when there is a gap present in the parent node.
+//!   This site then acts as a new node. This respects homology paths and is the
+//!   recommended approach
+//! * [`IndelAgnosticASR`] treats leaf gaps as missing observations and uses the
+//!   entire tree at every site. Equals the classical fastML approach
+//!
+//! [`ReconstructionMode`] controls if state selection should be done
+//! using a joint or marginal approach.
+//!
+//! Use [`binary_gap_reconstruction::IndelModel`] to infer a gap mask based on the fastML
+//! algorithm. Warning! This does not respect homology paths and should not be used for
+//! accurate results.
 
 use nalgebra::DMatrix;
 
@@ -21,22 +32,35 @@ mod joint;
 mod marginal;
 mod upwards;
 
+/// How to choose ancestral letters at each alignment site.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ReconstructionMode {
-    // Most probable assignment to all internal nodes together.
+    /// Choose the most probable combination of internal states (the default).
     #[default]
     Joint,
-    // Most probable state independently at each node, using full-tree posteriors.
+    /// Choose the probable state independently at each node, using full-tree posteriors.
     Marginal,
 }
 
+/// Infers letters conditional on the supplied gap mask.
+///
+/// A gap blocks evidence in both directions. Each present child of a gapped
+/// node starts a separate component with its own prior at that site.
 pub struct IndelAwareASR<Q: QMatrix> {
+    /// Substitution model supplying state frequencies and branch transitions.
     model: SubstModel<Q>,
+    /// Rule for selecting internal states.
     mode: ReconstructionMode,
 }
 
+/// Infers letters across the full tree and applies ancestral gaps to the output.
+///
+/// A missing leaf position gives every letter the same observation likelihood.
+/// Equals the classical FastML approach.
 pub struct IndelAgnosticASR<Q: QMatrix> {
+    /// Substitution model supplying state frequencies and branch transitions.
     model: SubstModel<Q>,
+    /// Rule for selecting internal states.
     mode: ReconstructionMode,
 }
 
@@ -68,19 +92,28 @@ impl<Q: QMatrix> IndelAwareASR<Q> {
     }
 }
 
+/// Inputs shared by the upward and downward passes.
 struct InferenceContext<'a> {
     tree: &'a Tree,
+    /// State probabilities at each component root, in linear space.
     prior: &'a [f64],
+    /// Log transition matrices indexed by child, with parent states in rows.
     transitions: &'a [ProbabilityMatrix],
+    /// Optional node mappings in case of IndelAwareASR.
+    /// A missing position disconnects the site at that node.
     gaps: Option<&'a [&'a Mapping]>,
 }
 
 impl InferenceContext<'_> {
+    /// Returns false at every position when inference uses the full tree.
     fn is_gap(&self, node: usize, site: usize) -> bool {
         self.gaps.is_some_and(|maps| maps[node][site].is_none())
     }
 }
 
+/// Runs both passes and returns state indices by internal node and site.
+/// Leaf entries are empty. The output mapping fills in gaps if that was not
+/// done during inference.
 fn selected_states<Q: QMatrix, AA: AncestralAlignment>(
     model: &SubstModel<Q>,
     mode: ReconstructionMode,
@@ -105,6 +138,7 @@ fn selected_states<Q: QMatrix, AA: AncestralAlignment>(
     }
 }
 
+/// Converts gaps in AA to be used during inference
 fn gap_mask<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>) -> Vec<&Mapping> {
     use crate::tree::NodeIdx;
 
@@ -118,6 +152,8 @@ fn gap_mask<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>) -> Vec<&Mapping> {
         .collect()
 }
 
+/// Replaces ancestral placeholders with alphabet symbols, preserving mapped
+/// gaps, ancestral descriptions and the original leaf records.
 fn build_alignment<AA: AncestralAlignment>(
     phylo: PhyloInfo<AA>,
     states: Vec<Vec<usize>>,
@@ -146,6 +182,8 @@ fn build_alignment<AA: AncestralAlignment>(
     AA::from_msa_with_ancestral_unchecked(phylo, sequences)
 }
 
+/// Computes log transition probabilities for each branch length.
+/// Entry `(i, j)` describes a change from parent state `i` to child state `j`.
 fn precompute_log_transitions<Q: QMatrix>(
     model: &SubstModel<Q>,
     tree: &Tree,
@@ -157,6 +195,9 @@ fn precompute_log_transitions<Q: QMatrix>(
     transitions
 }
 
+/// Builds linear likelihood matrices with states in rows and sites in columns.
+/// Only mapped leaf positions receive alphabet encodings. All other entries
+/// remain one, so ancestral placeholders supply no evidence.
 fn observations<A: Alignment>(phylo: &PhyloInfo<A>) -> Vec<DMatrix<f64>> {
     let k = phylo.msa.alphabet().len();
     let mut observations = vec![DMatrix::from_element(k, phylo.msa.len(), 1.0); phylo.tree.len()];
@@ -174,7 +215,7 @@ fn observations<A: Alignment>(phylo: &PhyloInfo<A>) -> Vec<DMatrix<f64>> {
     observations
 }
 
-// only considers the gaps from the AA.
+/// Uses gap characters in AA during inference to evaluate independent trees.
 impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA>
     for IndelAwareASR<Q>
 {
@@ -185,9 +226,9 @@ impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA>
     }
 }
 
-// will still apply gaps if they exist in the AncestralALignment, but not consider them during inference.
-// Instead it treats gaps in leaves as missing characters and then applies the mask afterwards.
-// This does not respect the homology assumption and should only be used for model comparison
+/// will still apply gaps if they exist in the AncestralALignment, but not consider them during inference.
+/// Instead it treats gaps in leaves as missing characters and then applies the mask afterwards.
+/// This is equivalent to the FastML implementation
 impl<Q: QMatrix, AA: AncestralAlignment> AncestralSequenceReconstruction<AA, AA>
     for IndelAgnosticASR<Q>
 {

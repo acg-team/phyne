@@ -6,12 +6,26 @@ use nalgebra::DMatrix;
 
 // These are intermediate scores, not posterior probabilities. Joint parent_scores
 // keep the best internal assignment; marginal parent_scores sum over assignments.
+
+/// Intermediate log scores and optional traceback choices, indexed by node.
 pub(super) struct Upward {
+    /// Inside scores indexed by `(node state, site)`. Joint inference without a
+    /// gap mask discards non-root matrices once their scores reach the parent.
     pub subtree_scores: Vec<DMatrix<f64>>,
+    /// Scores passed to the parent, indexed by `(parent state, site)`. The root
+    /// has no parent and keeps an empty matrix.
     pub(super) conditioned_scores: Vec<DMatrix<f64>>,
+    /// In joint mode, the best internal child state for each parent state and
+    /// site. Traceback reads these entries only within a connected component.
     pub choices: Option<Vec<DMatrix<usize>>>,
 }
 
+/// Combines linear observation likelihoods and child evidence in log space.
+///
+/// Marginal inference sums over child states. Joint inference maximizes over
+/// internal child states and sums over compatible leaf states. A masked gap
+/// passes a log score of zero for every parent state, cutting off evidence
+/// from that subtree at the site.
 pub(super) fn upward(
     ctx: &InferenceContext<'_>,
     observations: Vec<DMatrix<f64>>,

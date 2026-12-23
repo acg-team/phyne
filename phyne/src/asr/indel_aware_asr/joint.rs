@@ -1,8 +1,16 @@
+//! Preorder traceback of the best joint assignment of ancestral letters.
 use crate::tree::NodeIdx::Leaf;
 
 use super::InferenceContext;
 use crate::asr::indel_aware_asr::upwards::{log_sum_exp, Upward};
 
+/// Returns internal state indices by node and site, together with the log
+/// probability of the observations and the selected internal states.
+///
+/// Each component starts with the prior and its root’s inside scores. An
+/// isolated leaf contributes the sum over compatible states. Other internal
+/// nodes follow the choice recorded for their parent state. Ties favour the
+/// lowest index. Leaves have empty vectors and masked sites retain zero.
 pub(super) fn downwards(ctx: &InferenceContext<'_>, upward: Upward) -> (Vec<Vec<usize>>, f64) {
     let tree = ctx.tree;
     let prior = ctx.prior;

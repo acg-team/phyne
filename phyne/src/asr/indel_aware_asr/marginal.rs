@@ -1,22 +1,31 @@
+//! Marginal inference for aligned letters and binary gap events.
+//!
+//! Each column represents one alignment site or one distinct gap event,
+//! depending on the observations supplied to the upward pass.
+
 use super::InferenceContext;
 use crate::asr::indel_aware_asr::upwards::{log_sum_exp, Upward};
 use crate::evolutionary_models::ProbabilityMatrix;
 use crate::tree::Tree;
 use nalgebra::DMatrix;
 
+/// Posterior state distributions and the log likelihood of the observations.
 #[derive(Debug)]
 pub struct MarginalReconstruction {
-    /// Indexed by node index, then `(state, site)`. Each column sums to one.
-    /// For letters these are conditional on the substitution model
+    /// Indexed by node index, then `(state, site)`.
+    /// Non-gap columns sum to one; gap columns contain only zeros.
+    /// Letter probabilities are conditional on the substitution model.
     pub probabilities: Vec<ProbabilityMatrix>,
-    /// Log likelihood of the observations, summing over states at every node.
+    /// Natural log likelihood summed once per connected component per column.
     pub log_likelihood: f64,
 }
 
 impl MarginalReconstruction {
-    /// Returns the most probable state at each node and site.
-    /// Exact ties are resolved in favour of the lowest state index.
-    /// Leaf sites will remain empty
+    /// Selects the most probable state independently for each internal node and column.
+    ///
+    /// Use the tree that produced these matrices. Leaf vectors are empty. Ties
+    /// favour the lowest index, so an all-zero masked column returns zero as a
+    /// placeholder. Use the mapping to distinguish gaps from genuine state zero.
     pub fn assign_states(&self, tree: &Tree) -> Vec<Vec<usize>> {
         let mut states = vec![Vec::new(); tree.len()];
 
@@ -41,6 +50,7 @@ impl MarginalReconstruction {
     }
 }
 
+/// Combines a marginal upward pass with evidence from outside each subtree.
 pub(super) fn downwards(ctx: &InferenceContext<'_>, upward: Upward) -> MarginalReconstruction {
     let root = usize::from(ctx.tree.root);
     let n_sites = upward.subtree_scores[root].ncols();
@@ -50,7 +60,11 @@ pub(super) fn downwards(ctx: &InferenceContext<'_>, upward: Upward) -> MarginalR
     normalize_marginals(ctx, upward.subtree_scores, &outside, n_sites)
 }
 
-// Calculate outside scores, restarting below gaps.
+/// Propagates outside log scores in preorder on a bifurcating tree.
+///
+/// At a component root the outside score is the log prior. Elsewhere, sum
+/// over parent states using the parent’s outside score, the sibling’s evidence
+/// and the transition to the child. Masked positions remain at negative infinity.
 fn calculate_outside_scores(
     ctx: &InferenceContext<'_>,
     conditioned_scores: &[ProbabilityMatrix],
@@ -109,6 +123,11 @@ fn calculate_outside_scores(
     outside
 }
 
+/// Converts inside plus outside log scores to posterior probabilities in place.
+///
+/// Every node in a component has the same log normalizer at a given site.
+/// Counting it only at the component root avoids duplicating evidence.
+/// Normalization assumes positive likelihood for each observed component.
 fn normalize_marginals(
     ctx: &InferenceContext<'_>,
     mut subtree_scores: Vec<ProbabilityMatrix>,
