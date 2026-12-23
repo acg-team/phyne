@@ -1,4 +1,5 @@
 use super::*;
+use crate::aligned_seq;
 use crate::alignment::{Alignment, AncestralAlignment, MASA, MSA};
 use crate::alphabets::Alphabet;
 use crate::asr::indel_aware_asr::binary_gap_reconstruction::{GapEvent, IndelModel};
@@ -112,11 +113,11 @@ fn gap_conditioning_blocks_evidence_but_both_variants_keep_output_gaps() {
     let phylo: PhyloInfo<MASA> = example(b"N", b"N", b"T", b"X", b"-");
     let model = SubstModel::<HKY>::new(&[0.1, 0.2, 0.3, 0.4], &[2.0]).unwrap();
     for mode in [ReconstructionMode::Joint, ReconstructionMode::Marginal] {
-        let indel_inference = FastML::new(model.clone())
+        let indel_inference = IndelAwareASR::new(model.clone())
             .with_mode(mode)
             .reconstruct_ancestral_seqs(phylo.clone())
             .unwrap();
-        let no_indel_inference = FastMLNoIndelsDuringInference::new(model.clone())
+        let no_indel_inference = IndelAgnosticASR::new(model.clone())
             .with_mode(mode)
             .reconstruct_ancestral_seqs(phylo.clone())
             .unwrap();
@@ -136,7 +137,7 @@ fn placeholders_are_ignored_and_leaf_records_are_preserved() {
     let first: PhyloInfo<MASA> = example(b"A-C", b"ATC", b"ATC", b"A-A", b"AAA");
     let second: PhyloInfo<MASA> = example(b"A-C", b"ATC", b"ATC", b"T-T", b"TTT");
     for mode in [ReconstructionMode::Joint, ReconstructionMode::Marginal] {
-        let asr = FastML::new(SubstModel::<JC69>::default()).with_mode(mode);
+        let asr = IndelAwareASR::new(SubstModel::<JC69>::default()).with_mode(mode);
         let output = asr.reconstruct_ancestral_seqs_unchecked(first.clone());
         let other = asr.reconstruct_ancestral_seqs_unchecked(second.clone());
         assert_eq!(ancestor(&output, "I"), b"A-C");
@@ -251,7 +252,7 @@ fn nested_gap_events_have_distinct_posteriors_and_masks() {
     assert_eq!(ancestor(&masked, "R"), b"XXXX");
     assert_eq!(ancestor(&masked, "I"), b"XX-X");
     for mode in [ReconstructionMode::Joint, ReconstructionMode::Marginal] {
-        let output = FastML::new(SubstModel::<JC69>::default())
+        let output = IndelAwareASR::new(SubstModel::<JC69>::default())
             .with_mode(mode)
             .reconstruct_ancestral_seqs(masked.clone())
             .unwrap();
@@ -490,7 +491,7 @@ fn fastml_reference_tree() -> PhyloInfo<MASA> {
 fn gapped_alignment_matches_fastml_3_11() {
     let phylo = fastml_reference_tree();
     let reconstruct = |mode| {
-        FastMLNoIndelsDuringInference::new(SubstModel::<JC69>::default())
+        IndelAgnosticASR::new(SubstModel::<JC69>::default())
             .with_mode(mode)
             .reconstruct_ancestral_seqs(phylo.clone())
             .unwrap()
@@ -586,7 +587,7 @@ fn fastml_with_parsimony_presence_absence() {
     assert_eq!(ancestor(&masked, "R"), b"X--X");
 
     for mode in [ReconstructionMode::Joint, ReconstructionMode::Marginal] {
-        let output = FastML::new(SubstModel::<JC69>::default())
+        let output = IndelAwareASR::new(SubstModel::<JC69>::default())
             .with_mode(mode)
             .reconstruct_ancestral_seqs(masked.clone())
             .unwrap();
