@@ -118,7 +118,6 @@ fn gap_mask<AA: AncestralAlignment>(phylo: &PhyloInfo<AA>) -> Vec<&Mapping> {
         .collect()
 }
 
-// Even thought he character states include the leaves, they are not used here, may be good, may be bad, definitely is confusing
 fn build_alignment<AA: AncestralAlignment>(
     phylo: PhyloInfo<AA>,
     states: Vec<Vec<usize>>,

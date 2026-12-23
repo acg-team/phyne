@@ -42,25 +42,34 @@ impl MarginalReconstruction {
 }
 
 pub(super) fn downwards(ctx: &InferenceContext<'_>, upward: Upward) -> MarginalReconstruction {
-    let conditioned_scores = upward.conditioned_scores;
-    let mut subtree_scores = upward.subtree_scores;
+    let root = usize::from(ctx.tree.root);
+    let n_sites = upward.subtree_scores[root].ncols();
+
+    let outside = calculate_outside_scores(ctx, &upward.conditioned_scores, n_sites);
+
+    normalize_marginals(ctx, upward.subtree_scores, &outside, n_sites)
+}
+
+// Calculate outside scores, restarting below gaps.
+fn calculate_outside_scores(
+    ctx: &InferenceContext<'_>,
+    conditioned_scores: &[ProbabilityMatrix],
+    n_sites: usize,
+) -> Vec<ProbabilityMatrix> {
     let tree = ctx.tree;
-    let transitions = ctx.transitions;
-    let n_chars = ctx.prior.len();
     let root = usize::from(tree.root);
-    let n_sites = subtree_scores[root].ncols();
+    let n_chars = ctx.prior.len();
     let log_prior: Vec<f64> = ctx.prior.iter().map(|p| p.ln()).collect();
 
     let mut outside = vec![DMatrix::from_element(n_chars, n_sites, f64::NEG_INFINITY); tree.len()];
 
-    // The tree root starts a component wherever a state is present.
+    // The root starts a component wherever a state is present.
     for site in 0..n_sites {
         if !ctx.is_gap(root, site) {
             outside[root].column_mut(site).copy_from_slice(&log_prior);
         }
     }
 
-    // Calculate outside scores, restarting below gaps.
     for node_idx in tree.preorder() {
         let parent = usize::from(node_idx);
         let children = tree.children(node_idx);
@@ -73,7 +82,7 @@ pub(super) fn downwards(ctx: &InferenceContext<'_>, upward: Upward) -> MarginalR
         let right = usize::from(&children[1]);
 
         for (child, sibling) in [(left, right), (right, left)] {
-            let p = &transitions[child];
+            let p = &ctx.transitions[child];
             let context = &outside[parent] + &conditioned_scores[sibling];
 
             for site in 0..n_sites {
@@ -82,7 +91,7 @@ pub(super) fn downwards(ctx: &InferenceContext<'_>, upward: Upward) -> MarginalR
                 }
 
                 if ctx.is_gap(parent, site) {
-                    // This child starts a new component.
+                    // The child starts a new component.
                     outside[child].column_mut(site).copy_from_slice(&log_prior);
                     continue;
                 }
@@ -97,11 +106,20 @@ pub(super) fn downwards(ctx: &InferenceContext<'_>, upward: Upward) -> MarginalR
         }
     }
 
+    outside
+}
+
+fn normalize_marginals(
+    ctx: &InferenceContext<'_>,
+    mut subtree_scores: Vec<ProbabilityMatrix>,
+    outside: &[ProbabilityMatrix],
+    n_sites: usize,
+) -> MarginalReconstruction {
     let mut log_likelihood = 0.0;
 
-    for node_idx in tree.preorder() {
+    for node_idx in ctx.tree.preorder() {
         let idx = usize::from(node_idx);
-        let parent = tree.parent(node_idx).map(usize::from);
+        let parent = ctx.tree.parent(node_idx).map(usize::from);
 
         // Combine evidence from parent, sibling and itself
         subtree_scores[idx] += &outside[idx];
@@ -129,7 +147,6 @@ pub(super) fn downwards(ctx: &InferenceContext<'_>, upward: Upward) -> MarginalR
                 .apply(|value| *value = (*value - normalizer).exp());
         }
     }
-
     MarginalReconstruction {
         probabilities: subtree_scores,
         log_likelihood,

@@ -530,7 +530,7 @@ fn gapped_alignment_scores_match_exhaustive_jc69_calculation() {
 }
 
 #[test]
-fn fastml_with_parsimony_presence_absence() {
+fn indelawareasr_with_parsimony_presence_absence() {
     let phylo = MSA::from_aligned(
         Sequences::new_unchecked(vec![
             record!("A", None, b"AT-C"),
