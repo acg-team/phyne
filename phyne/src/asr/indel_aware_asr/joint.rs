@@ -14,7 +14,12 @@ pub(super) fn downwards<A: Alignment>(
     let n_char = prior.len();
     let n_sites = phylo.msa.len();
 
-    let mut ideal_chars = vec![vec![0usize; n_sites]; tree.len()];
+    // leaf states will remain empty, to be reconstructed from the original sequences later
+    let mut ideal_chars = vec![Vec::new(); tree.len()];
+    for node in tree.internals() {
+        ideal_chars[usize::from(node.idx)] = vec![0usize; n_sites];
+    }
+
     let mut total_score = 0.0;
 
     let is_gap = |node: usize, site: usize| gaps.is_some_and(|maps| maps[node][site].is_none());

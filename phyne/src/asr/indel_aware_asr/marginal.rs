@@ -4,6 +4,7 @@ use crate::alignment::{Alignment, Mapping};
 use crate::asr::indel_aware_asr::upwards::{log_sum_exp, Upward};
 use crate::evolutionary_models::ProbabilityMatrix;
 use crate::phylo_info::PhyloInfo;
+use crate::tree::Tree;
 
 #[derive(Debug)]
 pub struct MarginalReconstruction {
@@ -17,23 +18,28 @@ pub struct MarginalReconstruction {
 impl MarginalReconstruction {
     /// Returns the most probable state at each node and site.
     /// Exact ties are resolved in favour of the lowest state index.
-    pub fn assign_states(&self) -> Vec<Vec<usize>> {
-        self.probabilities
-            .iter()
-            .map(|p| {
-                p.column_iter()
-                    .map(|column| {
-                        let mut best = 0;
-                        for state in 1..column.len() {
-                            if column[state] > column[best] {
-                                best = state;
-                            }
+    /// Leaf sites will remain empty
+    pub fn assign_states(&self, tree: &Tree) -> Vec<Vec<usize>> {
+        let mut states = vec![Vec::new(); tree.len()];
+
+        for node in tree.internals() {
+            let idx = usize::from(node.idx);
+
+            states[idx] = self.probabilities[idx]
+                .column_iter()
+                .map(|column| {
+                    let mut best = 0;
+                    for state in 1..column.len() {
+                        if column[state] > column[best] {
+                            best = state;
                         }
-                        best
-                    })
-                    .collect()
-            })
-            .collect()
+                    }
+                    best
+                })
+                .collect();
+        }
+
+        states
     }
 }
 

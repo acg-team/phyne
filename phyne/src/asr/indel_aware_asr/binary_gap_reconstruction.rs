@@ -108,7 +108,7 @@ impl IndelModel {
             None,
         );
         let posterior = marginal::downwards(phylo, &self.prior(), &transitions, None, upward);
-        let gap_states = posterior.assign_states();
+        let gap_states = posterior.assign_states(&phylo.tree);
 
         for node in tree.internals() {
             let idx = usize::from(node.idx);

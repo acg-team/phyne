@@ -84,7 +84,7 @@ fn selected_states<Q: QMatrix, AA: AncestralAlignment>(
         // marginal probabilities still need to get evaluated to pick the best state each in order to build AA
         ReconstructionMode::Marginal => {
             marginal::downwards(phylo, model.freqs().as_slice(), transitions, gaps, upward)
-                .assign_states()
+                .assign_states(&phylo.tree)
         }
     }
 }
