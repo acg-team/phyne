@@ -24,6 +24,8 @@ use crate::alignment::Mapping;
 
 mod cost;
 pub use cost::*;
+pub mod h20;
+pub use h20::{H20Machine, H20Params, H20Transducer};
 mod indel_cost;
 pub use indel_cost::*;
 mod dp;
