@@ -1,18 +1,17 @@
 use fixedbitset::FixedBitSet;
 use nalgebra::{DMatrix, Vector2};
 
+use super::{InferenceContext, ReconstructionMode};
 use crate::alignment::{Alignment, AncestralAlignment, Mapping, Sequences};
-use crate::evolutionary_models::ProbabilityMatrix;
-use crate::phylo_info::PhyloInfo;
-use crate::{bail, Result};
-
-use super::ReconstructionMode;
 use crate::alphabets::{AMB_CHAR, GAP};
 use crate::asr::indel_aware_asr::marginal;
 use crate::asr::indel_aware_asr::marginal::MarginalReconstruction;
 use crate::asr::indel_aware_asr::upwards::upward;
 use crate::asr::AncestralSequenceReconstruction;
+use crate::evolutionary_models::ProbabilityMatrix;
+use crate::phylo_info::PhyloInfo;
 use crate::record;
+use crate::{bail, Result};
 
 /// Fixed rates per unit of tree branch length. State 0 = gap event absent;
 /// state 1 = gap event present. These are rates of binary gap-event evolution,
@@ -69,9 +68,9 @@ impl IndelModel {
     }
     pub fn reconstruct<A: Alignment>(&self, phylo: &PhyloInfo<A>) -> IndelReconstruction {
         let tree = &phylo.tree;
-        let sites = phylo.msa.len();
+        let n_sites = phylo.msa.len();
         let mut runs = vec![Vec::new(); tree.len()];
-        let mut gaps = vec![fixedbitset::FixedBitSet::with_capacity(sites); tree.len()];
+        let mut gaps = vec![fixedbitset::FixedBitSet::with_capacity(n_sites); tree.len()];
 
         let mut events = Vec::new();
         for leaf in tree.leaves() {
@@ -100,15 +99,18 @@ impl IndelModel {
         for node in tree.iter() {
             transitions[usize::from(node.idx)] = self.transition(node.blen).map(|p| p.ln());
         }
-        let upward = upward(
-            &phylo.tree,
-            observations,
-            &transitions,
-            ReconstructionMode::Marginal,
-            None,
-        );
-        let posterior = marginal::downwards(phylo, &self.prior(), &transitions, None, upward);
-        let gap_states = posterior.assign_states(&phylo.tree);
+        let prior = self.prior();
+
+        let ctx = InferenceContext {
+            tree,
+            prior: &prior,
+            transitions: &transitions,
+            gaps: None,
+        };
+
+        let upward = upward(&ctx, observations, ReconstructionMode::Marginal);
+        let posterior = marginal::downwards(&ctx, upward);
+        let gap_states = posterior.assign_states(tree);
 
         for node in tree.internals() {
             let idx = usize::from(node.idx);

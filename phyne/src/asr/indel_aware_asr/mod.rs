@@ -68,24 +68,40 @@ impl<Q: QMatrix> IndelAwareASR<Q> {
     }
 }
 
+struct InferenceContext<'a> {
+    tree: &'a Tree,
+    prior: &'a [f64],
+    transitions: &'a [ProbabilityMatrix],
+    gaps: Option<&'a [&'a Mapping]>,
+}
+
+impl InferenceContext<'_> {
+    fn is_gap(&self, node: usize, site: usize) -> bool {
+        self.gaps.is_some_and(|maps| maps[node][site].is_none())
+    }
+}
+
 fn selected_states<Q: QMatrix, AA: AncestralAlignment>(
     model: &SubstModel<Q>,
     mode: ReconstructionMode,
     phylo: &PhyloInfo<AA>,
-    gaps: Option<&Vec<&Mapping>>,
+    gaps: Option<&[&Mapping]>,
 ) -> Vec<Vec<usize>> {
-    let transitions = &precompute_log_transitions(model, &phylo.tree);
-    let upward = upwards::upward(&phylo.tree, observations(phylo), transitions, mode, gaps);
+    let transitions = precompute_log_transitions(model, &phylo.tree);
+    let freqs = model.freqs();
+
+    let ctx = InferenceContext {
+        tree: &phylo.tree,
+        prior: freqs.as_slice(),
+        transitions: &transitions,
+        gaps,
+    };
+
+    let upward = upwards::upward(&ctx, observations(phylo), mode);
 
     match mode {
-        ReconstructionMode::Joint => {
-            joint::downwards(phylo, model.freqs().as_slice(), gaps, upward).0
-        }
-        // marginal probabilities still need to get evaluated to pick the best state each in order to build AA
-        ReconstructionMode::Marginal => {
-            marginal::downwards(phylo, model.freqs().as_slice(), transitions, gaps, upward)
-                .assign_states(&phylo.tree)
-        }
+        ReconstructionMode::Joint => joint::downwards(&ctx, upward).0,
+        ReconstructionMode::Marginal => marginal::downwards(&ctx, upward).assign_states(ctx.tree),
     }
 }
 

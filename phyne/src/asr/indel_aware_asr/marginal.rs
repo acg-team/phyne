@@ -1,10 +1,8 @@
-use nalgebra::DMatrix;
-
-use crate::alignment::{Alignment, Mapping};
+use super::InferenceContext;
 use crate::asr::indel_aware_asr::upwards::{log_sum_exp, Upward};
 use crate::evolutionary_models::ProbabilityMatrix;
-use crate::phylo_info::PhyloInfo;
 use crate::tree::Tree;
+use nalgebra::DMatrix;
 
 #[derive(Debug)]
 pub struct MarginalReconstruction {
@@ -43,28 +41,21 @@ impl MarginalReconstruction {
     }
 }
 
-pub(super) fn downwards<A: Alignment>(
-    phylo: &PhyloInfo<A>,
-    prior: &[f64],
-    transitions: &[ProbabilityMatrix],
-    gaps: Option<&Vec<&Mapping>>,
-    upward: Upward,
-) -> MarginalReconstruction {
+pub(super) fn downwards(ctx: &InferenceContext<'_>, upward: Upward) -> MarginalReconstruction {
     let conditioned_scores = upward.conditioned_scores;
     let mut subtree_scores = upward.subtree_scores;
-    let tree = &phylo.tree;
-    let k = prior.len();
+    let tree = ctx.tree;
+    let transitions = ctx.transitions;
+    let n_chars = ctx.prior.len();
     let root = usize::from(tree.root);
-    let sites = subtree_scores[root].ncols();
-    let log_prior: Vec<f64> = prior.iter().map(|p| p.ln()).collect();
+    let n_sites = subtree_scores[root].ncols();
+    let log_prior: Vec<f64> = ctx.prior.iter().map(|p| p.ln()).collect();
 
-    let is_gap = |node: usize, site: usize| gaps.is_some_and(|maps| maps[node][site].is_none());
-
-    let mut outside = vec![DMatrix::from_element(k, sites, f64::NEG_INFINITY); tree.len()];
+    let mut outside = vec![DMatrix::from_element(n_chars, n_sites, f64::NEG_INFINITY); tree.len()];
 
     // The tree root starts a component wherever a state is present.
-    for site in 0..sites {
-        if !is_gap(root, site) {
+    for site in 0..n_sites {
+        if !ctx.is_gap(root, site) {
             outside[root].column_mut(site).copy_from_slice(&log_prior);
         }
     }
@@ -85,21 +76,22 @@ pub(super) fn downwards<A: Alignment>(
             let p = &transitions[child];
             let context = &outside[parent] + &conditioned_scores[sibling];
 
-            for site in 0..sites {
-                if is_gap(child, site) {
+            for site in 0..n_sites {
+                if ctx.is_gap(child, site) {
                     continue;
                 }
 
-                if is_gap(parent, site) {
+                if ctx.is_gap(parent, site) {
                     // This child starts a new component.
                     outside[child].column_mut(site).copy_from_slice(&log_prior);
                     continue;
                 }
 
-                for child_state in 0..k {
-                    outside[child][(child_state, site)] = log_sum_exp((0..k).map(|parent_state| {
-                        context[(parent_state, site)] + p[(parent_state, child_state)]
-                    }));
+                for child_state in 0..n_chars {
+                    outside[child][(child_state, site)] =
+                        log_sum_exp((0..n_chars).map(|parent_state| {
+                            context[(parent_state, site)] + p[(parent_state, child_state)]
+                        }));
                 }
             }
         }
@@ -114,8 +106,8 @@ pub(super) fn downwards<A: Alignment>(
         // Combine evidence from parent, sibling and itself
         subtree_scores[idx] += &outside[idx];
 
-        for site in 0..sites {
-            if is_gap(idx, site) {
+        for site in 0..n_sites {
+            if ctx.is_gap(idx, site) {
                 // No letter distribution at an absent position.
                 subtree_scores[idx].column_mut(site).fill(0.0);
                 continue;
@@ -125,7 +117,7 @@ pub(super) fn downwards<A: Alignment>(
 
             let starts_component = match parent {
                 None => true,
-                Some(parent) => is_gap(parent, site),
+                Some(parent) => ctx.is_gap(parent, site),
             };
 
             if starts_component {

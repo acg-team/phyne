@@ -1,8 +1,7 @@
 //! Shared node-first upward traversal for joint and marginal reconstruction.
+use super::InferenceContext;
 use super::ReconstructionMode;
-use crate::alignment::Mapping;
-use crate::evolutionary_models::ProbabilityMatrix;
-use crate::tree::{NodeIdx::Leaf, Tree};
+use crate::tree::NodeIdx::Leaf;
 use nalgebra::DMatrix;
 
 // These are intermediate scores, not posterior probabilities. Joint parent_scores
@@ -14,15 +13,15 @@ pub(super) struct Upward {
 }
 
 pub(super) fn upward(
-    tree: &Tree,
+    ctx: &InferenceContext<'_>,
     observations: Vec<DMatrix<f64>>,
-    transitions: &[ProbabilityMatrix],
     mode: ReconstructionMode,
-    gaps: Option<&Vec<&Mapping>>,
 ) -> Upward {
+    let tree = ctx.tree;
+    let transitions = ctx.transitions;
     let root = usize::from(tree.root);
-    let k = observations[root].nrows();
-    let sites = observations[root].ncols();
+    let n_chars = observations[root].nrows();
+    let n_sites = observations[root].ncols();
 
     // subtree_scores[idx] contains scores of the subtree rooted at node idx, for each state and site.
     let mut subtree_scores = observations;
@@ -33,10 +32,8 @@ pub(super) fn upward(
     // conditioned_scores[idx] contains scores of the subtree rooted at node idx, for each state and site, conditioned on the parent state.
     // choices contains the character pick for the joint implementation
     let mut conditioned_scores = vec![DMatrix::zeros(0, 0); tree.len()];
-    let mut choices =
-        (mode == ReconstructionMode::Joint).then(|| vec![DMatrix::zeros(k, sites); tree.len()]);
-
-    let is_gap = |node: usize, site: usize| gaps.is_some_and(|maps| maps[node][site].is_none());
+    let mut choices = (mode == ReconstructionMode::Joint)
+        .then(|| vec![DMatrix::zeros(n_chars, n_sites); tree.len()]);
 
     for node_idx in tree.postorder() {
         let idx = usize::from(node_idx);
@@ -47,19 +44,19 @@ pub(super) fn upward(
             continue;
         }
         let p = &transitions[idx];
-        conditioned_scores[idx] = DMatrix::from_element(k, sites, f64::NEG_INFINITY);
+        conditioned_scores[idx] = DMatrix::from_element(n_chars, n_sites, f64::NEG_INFINITY);
 
-        for site in 0..sites {
+        for site in 0..n_sites {
             // If there is a gap, Log(1): this subtree contributes no character evidence
             // to the parent at this site.
-            if is_gap(usize::from(node_idx), site) {
+            if ctx.is_gap(usize::from(node_idx), site) {
                 conditioned_scores[idx].column_mut(site).fill(0.0);
                 continue;
             }
 
-            for parent in 0..k {
-                let scores =
-                    (0..k).map(|state| p[(parent, state)] + subtree_scores[idx][(state, site)]);
+            for parent in 0..n_chars {
+                let scores = (0..n_chars)
+                    .map(|state| p[(parent, state)] + subtree_scores[idx][(state, site)]);
                 if mode == ReconstructionMode::Joint && !matches!(node_idx, Leaf(_)) {
                     // for internal nodes, best values are selected
                     for (state, score) in scores.enumerate() {
@@ -76,7 +73,7 @@ pub(super) fn upward(
         }
         // Joint traceback only needs choices and the root's inside scores.
         // Releasing other inside matrices keeps the shared pass memory-efficient.
-        if mode == ReconstructionMode::Joint && gaps.is_none() {
+        if mode == ReconstructionMode::Joint && ctx.gaps.is_none() {
             subtree_scores[idx] = DMatrix::zeros(0, 0);
         }
     }

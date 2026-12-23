@@ -1,18 +1,13 @@
-use crate::alignment::{Alignment, Mapping};
-use crate::phylo_info::PhyloInfo;
 use crate::tree::NodeIdx::Leaf;
 
+use super::InferenceContext;
 use crate::asr::indel_aware_asr::upwards::{log_sum_exp, Upward};
 
-pub(super) fn downwards<A: Alignment>(
-    phylo: &PhyloInfo<A>,
-    prior: &[f64],
-    gaps: Option<&Vec<&Mapping>>,
-    upward: Upward,
-) -> (Vec<Vec<usize>>, f64) {
-    let tree = &phylo.tree;
+pub(super) fn downwards(ctx: &InferenceContext<'_>, upward: Upward) -> (Vec<Vec<usize>>, f64) {
+    let tree = ctx.tree;
+    let prior = ctx.prior;
     let n_char = prior.len();
-    let n_sites = phylo.msa.len();
+    let n_sites = upward.subtree_scores[usize::from(tree.root)].ncols();
 
     // leaf states will remain empty, to be reconstructed from the original sequences later
     let mut ideal_chars = vec![Vec::new(); tree.len()];
@@ -21,8 +16,6 @@ pub(super) fn downwards<A: Alignment>(
     }
 
     let mut total_score = 0.0;
-
-    let is_gap = |node: usize, site: usize| gaps.is_some_and(|maps| maps[node][site].is_none());
     let choices = upward.choices.as_ref().expect("Joint pass stores choices");
 
     for node_idx in tree.preorder() {
@@ -31,7 +24,7 @@ pub(super) fn downwards<A: Alignment>(
 
         for site in 0..n_sites {
             // An absent character has no letter to reconstruct.
-            if is_gap(idx, site) {
+            if ctx.is_gap(idx, site) {
                 continue;
             }
 
@@ -39,7 +32,7 @@ pub(super) fn downwards<A: Alignment>(
             // or its parent has no character at this site.
             let starts_component = match parent {
                 None => true,
-                Some(parent) => is_gap(parent, site),
+                Some(parent) => ctx.is_gap(parent, site),
             };
 
             if starts_component {
