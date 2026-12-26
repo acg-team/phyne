@@ -302,8 +302,11 @@ fn rooted_spr_unchecked(tree: &Tree, prune_idx: &NodeIdx, regraft_idx: &NodeIdx)
     let mut new_tree = tree.clone();
 
     {
+        // `prune_sib`, `prune_par`, and `regraft` change their own branch length or children.
+        // Their parents (`prune_grpar`, `regraft_par`) are invalidated during cache recomputation.
         new_tree.dirty.set(usize::from(prune_sib.idx), true);
         new_tree.dirty.set(usize::from(prune_par.idx), true);
+        new_tree.dirty.set(usize::from(regraft.idx), true);
     }
 
     {
@@ -362,9 +365,95 @@ mod private_spr_tests {
     use approx::assert_relative_eq;
     use assert_matches::assert_matches;
 
-    use crate::optimisers::spr_optimiser::{rooted_spr, rooted_spr_unchecked};
+    use crate::alignment::{AncestralAlignment, Sequences, MASA, MSA};
+    use crate::optimisers::spr_optimiser::{rooted_spr, rooted_spr_unchecked, SprOptimiser};
+    use crate::optimisers::{MoveOptimiser, TreeSearchCost};
+    use crate::parsimony::BasicParsimonyCost;
+    use crate::phylo_info::PhyloInfo;
+    use crate::pip_model::{PIPCostBuilder, PIPModel};
+    use crate::substitution_models::{SubstModel, SubstitutionCostBuilder, JC69};
     use crate::tree;
-    use crate::Error;
+    use crate::{record_wo_desc as record, Error};
+
+    fn check_all_spr_moves_match_clean_cost<C, F>(info: PhyloInfo<MSA>, build_cost: F)
+    where
+        C: TreeSearchCost + Clone + std::fmt::Display + Send,
+        F: Fn(PhyloInfo<MSA>) -> C,
+    {
+        let cost = build_cost(info.clone());
+        // Populate all cached values so that stale entries would be detected below.
+        let _ = cost.cost();
+        let tree = cost.tree().clone();
+        let spr = SprOptimiser::new();
+        let prune_locations: Vec<_> = spr.move_locations(&cost).copied().collect();
+
+        for prune in &prune_locations {
+            if tree.children(&tree.root).contains(prune) {
+                continue;
+            }
+            for regraft in spr.available_regraft_locations(&tree, prune) {
+                let new_tree = rooted_spr(&tree, prune, regraft).unwrap();
+
+                let mut updated_cost = cost.clone();
+                updated_cost.update_tree(new_tree.clone());
+                let incremental_cost = updated_cost.cost();
+
+                let clean_cost = build_cost(PhyloInfo {
+                    msa: info.msa.clone(),
+                    tree: new_tree,
+                })
+                .cost();
+
+                assert_relative_eq!(incremental_cost, clean_cost, epsilon = 1e-10);
+            }
+        }
+    }
+
+    fn spr_test_info() -> PhyloInfo<MSA> {
+        let tree = tree!("((((A:1.0,B:1.0)I0:2.0,(C:1.0,D:1.0)I1:2.0)I2:3.0,H:1.0)R:0.0);");
+        let phylo = MASA::from_aligned_with_ancestral(
+            Sequences::new_unchecked(vec![
+                record!("A", b"CT-ATA-TA-TAC"),
+                record!("B", b"ATATA--TATA-A"),
+                record!("C", b"TTA--TATATA-T"),
+                record!("D", b"TTA--TATATA-T"),
+                record!("H", b"CTA--TATAT--T"),
+                record!("I0", b"CTAATA-TATTAC"),
+                record!("I1", b"TTA--TATATA-T"),
+                record!("I2", b"CTAATAATATTAC"),
+                record!("R", b"CTAATAATATTAC"),
+            ]),
+            tree,
+        )
+        .unwrap();
+        assert!(phylo.check_dollos_constraint().is_ok());
+        phylo.discard_ancestral_seqs()
+    }
+
+    #[test]
+    fn spr_moves_match_clean_substitution_cost() {
+        let model = SubstModel::<JC69>::default();
+        check_all_spr_moves_match_clean_cost(spr_test_info(), |info| {
+            SubstitutionCostBuilder::new(model.clone(), info)
+                .build()
+                .unwrap()
+        });
+    }
+
+    #[test]
+    fn spr_moves_match_clean_pip_cost() {
+        let model = PIPModel::<JC69>::default();
+        check_all_spr_moves_match_clean_cost(spr_test_info(), |info| {
+            PIPCostBuilder::new(model.clone(), info).build().unwrap()
+        });
+    }
+
+    #[test]
+    fn spr_moves_match_clean_basic_parsimony_cost() {
+        check_all_spr_moves_match_clean_cost(spr_test_info(), |info| {
+            BasicParsimonyCost::new(info).unwrap()
+        });
+    }
 
     #[test]
     fn spr_siblings() {
@@ -468,6 +557,28 @@ mod private_spr_tests {
         let regraft_sib = new_tree.node(&tree.idx("D"));
         assert_eq!(regraft_sib.blen, 4.0);
         assert_eq!(regraft_sib.parent, Some(tree.idx("F")));
+    }
+
+    #[test]
+    fn spr_marks_changed_nodes_dirty() {
+        let tree = tree!("(((A:1.0,B:1.0)I0:5.1,(C:3.0,D:4.0)I1:6.2)R:7.3);");
+        let new_tree = rooted_spr(&tree, &tree.idx("A"), &tree.idx("C")).unwrap();
+
+        // B and C change their branch length and parent, and I0 changes both its children
+        // and its branch length. I1 and R are their parents in the new topology and are
+        // invalidated during cache recomputation.
+        for id in ["B", "C", "I0"] {
+            assert!(
+                new_tree.dirty.contains(usize::from(tree.idx(id))),
+                "{id} should be marked dirty"
+            );
+        }
+        for id in ["A", "D", "I1", "R"] {
+            assert!(
+                !new_tree.dirty.contains(usize::from(tree.idx(id))),
+                "{id} should not be marked dirty"
+            );
+        }
     }
 
     #[test]
