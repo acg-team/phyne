@@ -263,20 +263,25 @@ fn k80_sim_data_vs_phyml_wrong_start() {
     assert_relative_eq!(tree.length, phyml_info.tree.length, epsilon = 1e-4);
     assert_eq!(tree.robinson_foulds(&phyml_info.tree), 0);
 
-    let taxa = ["Gorilla", "Orangutan", "Gibbon", "Chimpanzee"];
+    // Root placement is arbitrary for reversible models, so if the root lies on a leaf's
+    // branch, its length is split between the leaf and its sibling.
+    let unrooted_leaf_blen = |taxon: &str| {
+        let idx = tree.idx(taxon);
+        let blen = tree.by_id(taxon).blen;
+        if tree.parent(&idx) == Some(tree.root) {
+            blen + tree.node(&tree.sibling(&idx).unwrap()).blen
+        } else {
+            blen
+        }
+    };
+    let taxa = ["Gorilla", "Orangutan", "Gibbon", "Human", "Chimpanzee"];
     for taxon in taxa.iter() {
         assert_relative_eq!(
-            tree.by_id(taxon).blen,
+            unrooted_leaf_blen(taxon),
             phyml_info.tree.by_id(taxon).blen,
             epsilon = 1e-5
         );
     }
-    let human_idx = tree.idx("Human");
-    assert_relative_eq!(
-        tree.by_id("Human").blen + tree.node(&tree.sibling(&human_idx).unwrap()).blen,
-        phyml_info.tree.by_id("Human").blen,
-        epsilon = 1e-4
-    );
 }
 
 #[test]

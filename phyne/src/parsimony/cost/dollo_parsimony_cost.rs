@@ -80,11 +80,10 @@ impl<S: ParsimonyScoring, A: Alignment> DolloParsimonyCost<S, A> {
             .enumerate()
         {
             tmp.node_leaf_sets[idx][site_idx] = x.union(&y).cloned().collect();
-            if (tmp.mrca_reached[childx_idx][site_idx] | tmp.mrca_reached[childy_idx][site_idx])
-                || tmp.node_leaf_sets[idx][site_idx] == tmp.leaf_sets[site_idx]
-            {
-                tmp.mrca_reached[idx].set(site_idx, true);
-            }
+            let mrca_reached = tmp.mrca_reached[childx_idx][site_idx]
+                | tmp.mrca_reached[childy_idx][site_idx]
+                || tmp.node_leaf_sets[idx][site_idx] == tmp.leaf_sets[site_idx];
+            tmp.mrca_reached[idx].set(site_idx, mrca_reached);
         }
 
         let childx_sets = &tmp.node_info[childx_idx].clone();
