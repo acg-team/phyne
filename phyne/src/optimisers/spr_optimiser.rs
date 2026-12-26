@@ -368,7 +368,7 @@ mod private_spr_tests {
     use crate::alignment::{AncestralAlignment, Sequences, MASA, MSA};
     use crate::optimisers::spr_optimiser::{rooted_spr, rooted_spr_unchecked, SprOptimiser};
     use crate::optimisers::{MoveOptimiser, TreeSearchCost};
-    use crate::parsimony::BasicParsimonyCost;
+    use crate::parsimony::{BasicParsimonyCost, DolloParsimonyCost};
     use crate::phylo_info::PhyloInfo;
     use crate::pip_model::{PIPCostBuilder, PIPModel};
     use crate::substitution_models::{SubstModel, SubstitutionCostBuilder, JC69};
@@ -453,6 +453,11 @@ mod private_spr_tests {
         check_all_spr_moves_match_clean_cost(spr_test_info(), |info| {
             BasicParsimonyCost::new(info).unwrap()
         });
+    }
+
+    #[test]
+    fn spr_moves_match_clean_dollo_parsimony_cost() {
+        check_all_spr_moves_match_clean_cost(spr_test_info(), DolloParsimonyCost::new);
     }
 
     #[test]

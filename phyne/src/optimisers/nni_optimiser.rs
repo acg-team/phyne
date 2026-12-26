@@ -160,7 +160,7 @@ mod private_nni_tests {
 
     use super::*;
     use crate::alignment::{Alignment, AncestralAlignment, Sequences, MASA, MSA};
-    use crate::parsimony::BasicParsimonyCost;
+    use crate::parsimony::{BasicParsimonyCost, DolloParsimonyCost};
     use crate::phylo_info::PhyloInfo;
     use crate::pip_model::{PIPCostBuilder, PIPModel};
     use crate::substitution_models::{SubstModel, SubstitutionCostBuilder as SCB, JC69};
@@ -240,6 +240,11 @@ mod private_nni_tests {
         check_all_nni_moves_match_clean_cost(nni_test_info(), |info| {
             BasicParsimonyCost::new(info).unwrap()
         });
+    }
+
+    #[test]
+    fn nni_moves_match_clean_dollo_parsimony_cost() {
+        check_all_nni_moves_match_clean_cost(nni_test_info(), DolloParsimonyCost::new);
     }
 
     #[cfg(test)]
