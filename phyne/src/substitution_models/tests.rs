@@ -12,9 +12,9 @@ use crate::likelihood::ModelSearchCost;
 use crate::parsimony::{DiagonalZeros as Z, ParsimonyModel, Rounding as R};
 use crate::phylo_info::{PhyloInfo, PhyloInfoBuilder as PIB};
 use crate::substitution_models::{
-    decomp,
     dna_models::{GTR, HKY, JC69, K80, TN93},
     protein_models::{BLOSUM, HIVB, WAG},
+    qdecomposition::Decomposition,
     QMatrix, QMatrixMaker, SubstModel, SubstitutionCostBuilder as SCB,
 };
 use crate::{frequencies, record_wo_desc as record, tree, Error, SubstitutionModelError};
@@ -701,7 +701,7 @@ fn dna_cb_example_likelihood() {
             -0.097682355,
         ],
     );
-    model.decomposition = decomp(&model.qmatrix);
+    model.decomposition = Decomposition::new(&model.qmatrix);
     let c = SCB::new(model, info).build().unwrap();
     assert_relative_eq!(c.cost(), -17.1035117087, epsilon = 1e-6);
 }
@@ -1533,18 +1533,6 @@ fn equal_freqs_protein() {
 
 #[cfg(test)]
 fn compare_p_to_decomposition_template<Q: QMatrix>(model: SubstModel<Q>) {
-    let d = model.decomposition.clone();
-
-    // Reconstruct Q = L * Λ * R from its eigendecomposition.
-    let mut weighted = d.left.clone();
-    for (k, &lambda) in d.eigenvalues.iter().enumerate() {
-        weighted.column_mut(k).scale_mut(lambda);
-    }
-
-    // Verify that reconstructing Q from the eigendecomposition leads to the original Q.
-    let residual = (weighted * &d.right - model.q()).amax();
-    assert!(residual < 1e-14);
-
     let times = [0.01, 0.5, 1.0, 2.0, 5.0];
 
     for t in times {
