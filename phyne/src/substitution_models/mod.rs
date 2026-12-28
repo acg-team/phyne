@@ -19,7 +19,7 @@ use crate::tree::{
 use crate::{bail, Result, MAX_BLEN};
 
 pub mod qdecomposition;
-pub use qdecomposition::*;
+use qdecomposition::*;
 pub mod dna_models;
 pub use dna_models::*;
 pub mod protein_models;
