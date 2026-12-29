@@ -1076,14 +1076,20 @@ const GAPINY: usize = 0b010;
 const GAPINX: usize = 0b100;
 
 fn assert_directions(trace: &[Vec<Direction>], expected: &[Vec<usize>]) {
+    assert_eq!(trace.len(), expected.len(), "Row count mismatch");
+
     for (i, row) in trace.iter().enumerate() {
+        assert_eq!(
+            row.len(),
+            expected[i].len(),
+            "Column count mismatch at row {i}"
+        );
+
         for (j, &dir) in row.iter().enumerate() {
             let exp = DIRS[expected[i][j]];
             assert!(
                 exp.contains(&dir),
-                "Mismatch at index ({i}, {j}), expected {:?}, got {:?}",
-                exp,
-                dir
+                "Mismatch at index ({i}, {j}), expected {exp:?}, got {dir:?}"
             );
         }
     }
