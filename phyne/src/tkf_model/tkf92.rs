@@ -84,6 +84,17 @@ impl TKF92IndelModel {
     /// Creates a new TKF92 model given parameters: lambda, mu, r.
     /// Validates the parameters and returns an error if they are invalid:
     /// 0 < lambda < mu < infinity, 0 < r < 1.
+    ///
+    /// # Example
+    /// ```
+    /// use phyne::tkf_model::{TKF92IndelModel, TKFModel};
+    ///
+    /// let model = TKF92IndelModel::new(&[0.2, 0.5, 0.7])?;
+    /// assert_eq!(model.lambda(), 0.2);
+    /// assert_eq!(model.mu(), 0.5);
+    /// assert_eq!(model.r(), 0.7);
+    /// # Ok::<(), phyne::Error>(())
+    /// ```
     pub fn new(params: &[f64]) -> Result<Self> {
         valid_number_tkf_params("TKF92", "lambda, mu, r", params, TKF92_PARAM_COUNT)?;
         let lambda = params[usize::from(TKF92Parameters::Lambda)];

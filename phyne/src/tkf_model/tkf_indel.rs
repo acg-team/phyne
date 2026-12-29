@@ -222,6 +222,8 @@ impl TKFIndelModelInfo {
 /// Computes the ln likelihood of an [ancestral alignment](`AncestralAlignment`)
 /// given a tree under a [TKF](`TKFModel`) indel model, i.e., without substitutions.
 ///
+/// Use [`TKFIndelCostBuilder`] to construct it.
+///
 /// Uses the [global fragments interpretation](`crate::tkf_model#global-fragmentation-interpretation`).
 #[derive(Debug)]
 pub struct TKFIndelCost<T: TKFModel, AA: AncestralAlignment> {
