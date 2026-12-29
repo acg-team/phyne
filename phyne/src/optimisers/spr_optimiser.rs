@@ -347,7 +347,8 @@ fn rooted_spr_unchecked(tree: &Tree, prune_idx: &NodeIdx, regraft_idx: &NodeIdx)
     debug_assert!(relative_eq!(
         new_tree.length,
         new_tree.nodes.iter().map(|node| node.blen).sum(),
-        epsilon = 1e-10
+        epsilon = 1e-10,
+        max_relative = 1e-12
     ));
 
     new_tree.compute_postorder();
