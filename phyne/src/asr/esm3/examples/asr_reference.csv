@@ -1,0 +1,9 @@
+engine,generator,seed,sites,model,mode,root_accuracy,inner_accuracy,residue_accuracy,joint_column_accuracy,seconds
+numpy,wag,701,10000,wag,joint,0.7714,0.9179,0.84465,0.7611,
+numpy,wag,701,10000,wag,marginal,0.7746,0.9173,0.84595,0.753,
+numpy,wag,701,10000,blosum,joint,0.7691,0.9176,0.84335,0.7597,
+numpy,wag,701,10000,blosum,marginal,0.7715,0.9159,0.8437,0.7501,
+numpy,blosum,702,10000,wag,joint,0.7617,0.9121,0.8369,0.7537,
+numpy,blosum,702,10000,wag,marginal,0.7653,0.9152,0.84025,0.7459,
+numpy,blosum,702,10000,blosum,joint,0.7625,0.9169,0.8397,0.7559,
+numpy,blosum,702,10000,blosum,marginal,0.7695,0.917,0.84325,0.7487,

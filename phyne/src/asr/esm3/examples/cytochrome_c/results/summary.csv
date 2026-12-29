@@ -1,0 +1,11 @@
+model,mode,correct,total,variable_correct,variable_total,tie_correct,tie_total,variable_correct_25pct,variable_correct_75pct
+wag,joint,376,420,44,73,2,12,42,45
+wag,marginal,377,420,45,73,4,12,42,47
+blosum,joint,381,420,49,73,3,12,42,45
+blosum,marginal,380,420,48,73,4,12,42,47
+esm3,joint,378,420,46,73,2,12,42,45
+esm3,marginal,381,420,49,73,4,12,42,47
+esm3-mean,joint,379,420,47,73,3,12,42,45
+esm3-mean,marginal,376,420,44,73,4,12,42,47
+anchor,copy,374,420,42,73,4,12,42,42
+majority,anchor-tie,381,420,49,73,4,12,49,49

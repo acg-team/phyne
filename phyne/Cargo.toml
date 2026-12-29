@@ -101,3 +101,7 @@ harness = false
 [[bench]]
 name = "pip_asr"
 harness = false
+
+[[example]]
+name = "esm3_asr"
+path = "src/asr/esm3/examples/esm3_asr.rs"
