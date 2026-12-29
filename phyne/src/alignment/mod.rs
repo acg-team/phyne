@@ -145,7 +145,6 @@ impl PairwiseAlignment {
 
 /// Represents an alignment of sequences that are associated with the leaves of a phylogenetic tree.
 /// See also [`AncestralAlignment`].
-#[allow(clippy::len_without_is_empty)]
 pub trait Alignment: Display + Clone + Debug {
     /// Returns the alphabet of the sequences in the alignment.
     fn alphabet(&self) -> &'static Alphabet;
@@ -155,6 +154,46 @@ pub trait Alignment: Display + Clone + Debug {
 
     /// Returns the length of the alignment (number of columns).
     fn len(&self) -> usize;
+
+    /// Returns `true` if the alignment contains zero columns (`self.len() == 0`).
+    ///
+    /// Available on both [`Alignment`] (e.g. [`MSA`]) and [`AncestralAlignment`] (e.g. [`MASA`])
+    /// via trait inheritance.
+    ///
+    /// # Example
+    /// ```
+    /// use phyne::alignment::{Alignment, AncestralAlignment, MASA, MSA, Sequences};
+    /// use phyne::{record_wo_desc, tree};
+    /// # use phyne::Result;
+    ///
+    /// # fn main() -> Result<()> {
+    /// let tree = tree!("((A:1.0,B:1.0)I:1.0,C:1.0)R:1.0;");
+    /// let empty_msa = MSA::from_aligned(
+    ///     Sequences::new(vec![
+    ///         record_wo_desc!("A", b"---"),
+    ///         record_wo_desc!("B", b"---"),
+    ///         record_wo_desc!("C", b"---"),
+    ///     ])?,
+    ///     tree.clone(),
+    /// )?;
+    /// assert!(empty_msa.msa.is_empty());
+    ///
+    /// let non_empty_masa = MASA::from_aligned_with_ancestral(
+    ///     Sequences::new(vec![
+    ///         record_wo_desc!("A", b"A"),
+    ///         record_wo_desc!("B", b"A"),
+    ///         record_wo_desc!("C", b"T"),
+    ///         record_wo_desc!("I", b"A"),
+    ///         record_wo_desc!("R", b"A"),
+    ///     ])?,
+    ///     tree,
+    /// )?;
+    /// assert!(!non_empty_masa.msa.is_empty());
+    /// # Ok(()) }
+    /// ```
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 
     /// Returns the number of sequences in the alignment. Should be equal to the number of leaves in the tree.
     fn seq_count(&self) -> usize;
@@ -486,7 +525,6 @@ impl Alignment for MSA {
     /// assert_eq!(phylo.msa.len(), 4);
     /// # Ok(()) }
     /// ```
-    #[allow(clippy::len_without_is_empty)]
     fn len(&self) -> usize {
         self.leaf_maps
             .values()
@@ -646,7 +684,6 @@ impl Alignment for MASA {
     }
 
     /// Returns the length of the MSA, i.e. the number of sites/columns.
-    #[allow(clippy::len_without_is_empty)]
     fn len(&self) -> usize {
         self.leaf_maps
             .values()
