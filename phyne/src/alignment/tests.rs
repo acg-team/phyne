@@ -956,3 +956,72 @@ fn masa_from_msa_with_ancestral_missing_seqs() {
             if msg.contains("mismatched sequence and tree internal node IDs found, missing sequence IDs: [\"I4\"]")
     );
 }
+
+#[cfg(test)]
+fn check_alignment_empty<A: Alignment>(alignment: &A) -> bool {
+    alignment.is_empty()
+}
+
+#[cfg(test)]
+fn check_ancestral_alignment_empty<AA: AncestralAlignment>(alignment: &AA) -> bool {
+    alignment.is_empty()
+}
+
+#[test]
+fn alignment_and_ancestral_alignment_is_empty() {
+    let tree = tree!("((A0:1.0,B1:1.0)I0:1.0,C2:1.0)R0:1.0;");
+
+    let non_empty_msa = MSA::from_aligned(
+        Sequences::new_unchecked(vec![
+            record_wo_desc!("A0", b"AC"),
+            record_wo_desc!("B1", b"A-"),
+            record_wo_desc!("C2", b"TC"),
+        ]),
+        tree.clone(),
+    )
+    .unwrap();
+    assert!(!non_empty_msa.msa.is_empty());
+    assert!(!check_alignment_empty(&non_empty_msa.msa));
+
+    let empty_msa = MSA::from_aligned(
+        Sequences::new_unchecked(vec![
+            record_wo_desc!("A0", b"---"),
+            record_wo_desc!("B1", b"---"),
+            record_wo_desc!("C2", b"---"),
+        ]),
+        tree.clone(),
+    )
+    .unwrap();
+    assert_eq!(empty_msa.msa.len(), 0);
+    assert!(empty_msa.msa.is_empty());
+    assert!(check_alignment_empty(&empty_msa.msa));
+
+    let non_empty_masa = MASA::from_aligned_with_ancestral(
+        Sequences::new_unchecked(vec![
+            record_wo_desc!("A0", b"A"),
+            record_wo_desc!("B1", b"A"),
+            record_wo_desc!("C2", b"T"),
+            record_wo_desc!("I0", b"A"),
+            record_wo_desc!("R0", b"A"),
+        ]),
+        tree.clone(),
+    )
+    .unwrap();
+    assert!(!non_empty_masa.msa.is_empty());
+    assert!(!check_ancestral_alignment_empty(&non_empty_masa.msa));
+
+    let empty_masa = MASA::from_aligned_with_ancestral(
+        Sequences::new_unchecked(vec![
+            record_wo_desc!("A0", b"--"),
+            record_wo_desc!("B1", b"--"),
+            record_wo_desc!("C2", b"--"),
+            record_wo_desc!("I0", b"--"),
+            record_wo_desc!("R0", b"--"),
+        ]),
+        tree,
+    )
+    .unwrap();
+    assert_eq!(empty_masa.msa.len(), 0);
+    assert!(empty_masa.msa.is_empty());
+    assert!(check_ancestral_alignment_empty(&empty_masa.msa));
+}
