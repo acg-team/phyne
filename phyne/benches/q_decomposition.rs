@@ -2,7 +2,7 @@ use std::hint::black_box;
 use std::time::Duration;
 
 use criterion::measurement::Measurement;
-use criterion::{criterion_group, criterion_main, BenchmarkGroup, Criterion};
+use criterion::{criterion_group, criterion_main, BenchmarkGroup, BenchmarkId, Criterion};
 
 use phyne::evolutionary_models::EvoModel;
 use phyne::substitution_models::{
@@ -30,11 +30,22 @@ fn bench_q_decomposition<Q: QMatrix + Default, M: Measurement>(
     let mut model = SubstModel::<Q>::default();
     let freqs = model.freqs().clone();
     let times = TIMES.repeat(57);
-    group.bench_function(name, |b| {
+    group.bench_function(BenchmarkId::new(name, "decomposition"), |b| {
         b.iter(|| {
-            let _ = model.set_freqs(freqs.clone());
-            for t in &times {
-                black_box(model.p(black_box(*t)));
+            model.set_freqs(freqs.clone()).unwrap();
+            for &t in &times {
+                black_box(model.p(black_box(t)));
+            }
+        });
+    });
+
+    let mut naive_model = Q::default();
+
+    group.bench_function(BenchmarkId::new(name, "naive"), |b| {
+        b.iter(|| {
+            naive_model.set_freqs(freqs.clone()).unwrap();
+            for &t in &times {
+                black_box((naive_model.q().clone() * black_box(t)).exp());
             }
         });
     });

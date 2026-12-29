@@ -1554,7 +1554,7 @@ fn compare_p_to_decomposition_template<Q: QMatrix>(model: SubstModel<Q>) {
 
 #[test]
 fn compare_p_to_decomposition() {
-    let extreme_rates = [
+    let extreme_gtr_rates = [
         467.46771733483683,
         0.07044148894930388,
         1.053030992576237e-5,
@@ -1563,7 +1563,7 @@ fn compare_p_to_decomposition() {
     ];
     let freqs = &[0.22, 0.26, 0.33, 0.19];
 
-    compare_p_to_decomposition_template(SubstModel::<GTR>::new(freqs, &extreme_rates).unwrap());
+    compare_p_to_decomposition_template(SubstModel::<GTR>::new(freqs, &extreme_gtr_rates).unwrap());
     compare_p_to_decomposition_template(SubstModel::<JC69>::default());
     compare_p_to_decomposition_template(SubstModel::<K80>::new(&EQUAL_DNA_FREQS, &[0.5]).unwrap());
     compare_p_to_decomposition_template(SubstModel::<HKY>::new(freqs, &[0.5]).unwrap());
