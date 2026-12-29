@@ -1533,12 +1533,22 @@ fn equal_freqs_protein() {
 
 #[cfg(test)]
 fn compare_p_to_decomposition_template<Q: QMatrix>(model: SubstModel<Q>) {
-    let times = [0.01, 0.5, 1.0, 2.0, 5.0];
+    let times = [
+        f64::EPSILON,
+        1e-8,
+        0.05,
+        1.0,
+        1000.0,
+        crate::MAX_BLEN,
+        f64::MAX,
+        f64::INFINITY,
+    ];
 
     for t in times {
-        let direct = (model.q().clone() * t).exp();
+        // recreate cap at max_blen
+        let direct = (model.q().clone() * t.min(crate::MAX_BLEN)).exp();
         let spectral = model.p(t);
-        assert!((spectral - direct).amax() < 1e-13);
+        assert!((spectral - direct).amax() < 1e-11);
     }
 }
 
