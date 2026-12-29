@@ -41,12 +41,31 @@ impl Debug for Node {
     }
 }
 
+/// Checks whether two child index slices contain the same elements up to permutation.
+fn same_children_unordered(lhs: &[NodeIdx], rhs: &[NodeIdx]) -> bool {
+    if lhs.len() != rhs.len() {
+        return false;
+    }
+    match lhs.len() {
+        0 => true,
+        1 => lhs[0] == rhs[0],
+        2 => (lhs[0] == rhs[0] && lhs[1] == rhs[1]) || (lhs[0] == rhs[1] && lhs[1] == rhs[0]),
+        _ => {
+            let mut lhs_sorted = lhs.to_vec();
+            let mut rhs_sorted = rhs.to_vec();
+            lhs_sorted.sort_unstable();
+            rhs_sorted.sort_unstable();
+            lhs_sorted == rhs_sorted
+        }
+    }
+}
+
 impl PartialEq for Node {
     fn eq(&self, other: &Self) -> bool {
         (self.idx == other.idx)
             && (self.parent == other.parent)
-            && (self.children.iter().min() == other.children.iter().min())
-            && (self.children.iter().max() == other.children.iter().max())
+            && (self.id == other.id)
+            && same_children_unordered(&self.children, &other.children)
             && relative_eq!(self.blen, other.blen)
     }
 }

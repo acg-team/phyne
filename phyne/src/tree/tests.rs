@@ -796,3 +796,34 @@ fn finalise_tree() {
     assert_eq!(tree.length, tree.iter().map(|n| n.blen).sum::<f64>());
     assert_eq!(tree.dirty.len(), tree.nodes.len());
 }
+
+#[test]
+fn node_partial_eq_checks_id() {
+    let leaf_a = Node::new_leaf(0, Some(I(2)), 1.5, "A".to_string());
+    let leaf_a_same = Node::new_leaf(0, Some(I(2)), 1.5, "A".to_string());
+    let leaf_b = Node::new_leaf(0, Some(I(2)), 1.5, "B".to_string());
+
+    assert_eq!(leaf_a, leaf_a_same);
+    assert_ne!(leaf_a, leaf_b);
+}
+
+#[test]
+fn node_partial_eq_generalizes_children_arity_and_order() {
+    let unary_a = Node::new_internal(0, None, vec![L(1)], 0.5, "U".to_string());
+    let unary_b = Node::new_internal(0, None, vec![L(2)], 0.5, "U".to_string());
+    assert_eq!(unary_a, unary_a.clone());
+    assert_ne!(unary_a, unary_b);
+
+    let bin_lr = Node::new_internal(0, None, vec![L(1), L(2)], 0.5, "B".to_string());
+    let bin_rl = Node::new_internal(0, None, vec![L(2), L(1)], 0.5, "B".to_string());
+    assert_eq!(bin_lr, bin_rl);
+
+    let poly_a = Node::new_internal(0, None, vec![L(1), L(2), L(4)], 0.5, "P".to_string());
+    let poly_perm = Node::new_internal(0, None, vec![L(4), L(1), L(2)], 0.5, "P".to_string());
+    let poly_diff_mid = Node::new_internal(0, None, vec![L(1), L(3), L(4)], 0.5, "P".to_string());
+    let poly_diff_len = Node::new_internal(0, None, vec![L(1), L(4)], 0.5, "P".to_string());
+
+    assert_eq!(poly_a, poly_perm);
+    assert_ne!(poly_a, poly_diff_mid);
+    assert_ne!(poly_a, poly_diff_len);
+}
