@@ -25,6 +25,7 @@ impl Decomposition {
             eigenvalues,
         }
     }
+
     pub(super) fn exp(&self, time: f64) -> DMatrix<f64> {
         let mut scaled_left = self.left.clone();
 

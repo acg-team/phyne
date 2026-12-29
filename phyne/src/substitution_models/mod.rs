@@ -3,6 +3,7 @@ use std::fmt::{Debug, Display};
 use std::marker::{PhantomData, Sized};
 use std::ops::Mul;
 
+use approx::relative_eq;
 use hashbrown::HashMap;
 use nalgebra::DMatrix;
 
@@ -52,7 +53,7 @@ pub trait QMatrix: Debug + Clone + Display {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SubstModel<Q: QMatrix> {
-    pub(crate) qmatrix: Q,
+    qmatrix: Q,
     decomposition: Decomposition,
 }
 
@@ -89,7 +90,7 @@ impl<Q: QMatrix + QMatrixMaker> SubstModel<Q> {
 
 impl<Q: QMatrix> EvoModel for SubstModel<Q> {
     fn p(&self, time: f64) -> ProbabilityMatrix {
-        if time == 0.0 {
+        if relative_eq!(time, 0.0) {
             return ProbabilityMatrix::identity(self.n(), self.n());
         }
 
