@@ -112,29 +112,39 @@ pub(crate) fn optimise_branch<T: TreeSearchCost + Clone>(
     optimise_branch_w_iters(cost, branch, None)
 }
 
-pub(crate) fn optimise_branch_w_iters<T: TreeSearchCost + Clone>(
+/// Logarithmic probe ladder of biologically plausible branch lengths used to locate an
+/// informative bracket when the initial local `[0.1 * start, 10 * start]` Brent search either
+/// stalls on a flat likelihood tail or hits its bracket boundary.
+const RESCUE_BLEN_GRID: &[f64] = &[
+    0.0, 1e-5, 1e-4, 1e-3, 1e-2, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0,
+];
+
+/// Runs Brent's 1D search on `[min, max]` starting from `init_param`, scaling the absolute
+/// tolerance with the bracket width on narrow brackets so short branches do not terminate on
+/// iteration 0 under `argmin`'s `1e-5` default tolerance.
+fn run_brent_on_bracket<T: TreeSearchCost + Clone>(
     cost: &T,
     branch: &NodeIdx,
+    min: f64,
+    max: f64,
+    init_param: f64,
     max_iters: Option<NonZeroU64>,
 ) -> Result<SingleValOptResult> {
-    let start_blen = cost.tree().node(branch).blen;
-    let (min, max) = if start_blen == 0.0 {
-        (0.0, 1.0)
-    } else {
-        (start_blen * 0.1, MAX_BLEN.min(start_blen * 10.0))
-    };
     let optimiser = SingleBranchOptimiser {
         cost: RefCell::new(cost.clone()),
         branch: *branch,
     };
-    let gss = BrentOpt::new(min, max);
+    let width = (max - min).max(0.0);
+    let abs_tol = (1e-4 * width).clamp(1e-12, 1e-5);
+    let gss = BrentOpt::new(min, max).set_tolerance(f64::EPSILON.sqrt(), abs_tol);
+    let clamped_start = init_param.clamp(min, max);
 
     let res = match max_iters {
         Some(iters) => Executor::new(optimiser, gss)
-            .configure(|_| IterState::new().param(start_blen).max_iters(iters.get()))
+            .configure(|_| IterState::new().param(clamped_start).max_iters(iters.get()))
             .run()?,
         None => Executor::new(optimiser, gss)
-            .configure(|_| IterState::new().param(start_blen))
+            .configure(|_| IterState::new().param(clamped_start))
             .run()?,
     };
 
@@ -143,6 +153,127 @@ pub(crate) fn optimise_branch_w_iters<T: TreeSearchCost + Clone>(
         final_cost: -state.best_cost,
         value: state.best_param.unwrap(),
     })
+}
+
+/// Evaluates `cost` at a single candidate branch length without mutating the caller's cost.
+fn eval_branch_cost<T: TreeSearchCost + Clone>(
+    probe_cost: &mut T,
+    branch: &NodeIdx,
+    blen: f64,
+) -> f64 {
+    let mut tree = probe_cost.tree().clone();
+    tree.set_blen(branch, blen);
+    probe_cost.update_tree(tree);
+    probe_cost.cost()
+}
+
+/// Returns `true` when the primary Brent result failed to improve over `start_cost` (e.g. trapped
+/// on a flat large-branch plateau) or landed against a movable `[min, max]` bracket boundary.
+fn needs_bracket_rescue(start_cost: f64, primary: &SingleValOptResult, min: f64, max: f64) -> bool {
+    let width = max - min;
+    let boundary_tol = 1e-3 * width;
+    let hit_lower = min > 0.0 && (primary.value - min) <= boundary_tol;
+    let hit_upper = max < MAX_BLEN && (max - primary.value) <= boundary_tol;
+    primary.final_cost <= start_cost || hit_lower || hit_upper
+}
+
+/// Probes a logarithmic grid across `[0.0, MAX_BLEN]` to locate the highest-likelihood basin and
+/// refines it with Brent's method when an exterior basin improves over `best_so_far`.
+fn rescue_branch_outside_local_bracket<T: TreeSearchCost + Clone>(
+    cost: &T,
+    branch: &NodeIdx,
+    start_blen: f64,
+    start_cost: f64,
+    best_so_far: SingleValOptResult,
+    max_iters: Option<NonZeroU64>,
+) -> Result<SingleValOptResult> {
+    let mut candidates: Vec<f64> = RESCUE_BLEN_GRID
+        .iter()
+        .copied()
+        .filter(|&x| x <= MAX_BLEN)
+        .collect();
+    candidates.push(start_blen.clamp(0.0, MAX_BLEN));
+    candidates.sort_by(f64::total_cmp);
+    candidates.dedup_by(|a, b| (*a - *b).abs() <= 1e-12);
+
+    let mut probe = cost.clone();
+    let baseline_cost = best_so_far.final_cost.max(start_cost);
+    let mut best = best_so_far;
+    let mut best_grid_idx = 0;
+    let mut best_grid_cost = f64::NEG_INFINITY;
+
+    for (idx, &cand) in candidates.iter().enumerate() {
+        let c = if (cand - start_blen).abs() <= 1e-12 {
+            start_cost
+        } else {
+            eval_branch_cost(&mut probe, branch, cand)
+        };
+        if c > best_grid_cost {
+            best_grid_cost = c;
+            best_grid_idx = idx;
+        }
+        if c > best.final_cost {
+            best = SingleValOptResult {
+                final_cost: c,
+                value: cand,
+            };
+        }
+    }
+
+    // Only run a second Brent pass if the coarse grid located a strictly better basin than both
+    // the starting point and the primary Brent pass.
+    if best_grid_cost > baseline_cost {
+        let lo = if best_grid_idx == 0 {
+            candidates[0]
+        } else {
+            candidates[best_grid_idx - 1]
+        };
+        let hi = if best_grid_idx + 1 >= candidates.len() {
+            candidates[candidates.len() - 1]
+        } else {
+            candidates[best_grid_idx + 1]
+        };
+        if hi > lo {
+            let refined =
+                run_brent_on_bracket(cost, branch, lo, hi, candidates[best_grid_idx], max_iters)?;
+            if refined.final_cost > best.final_cost {
+                best = refined;
+            }
+        }
+    }
+
+    Ok(best)
+}
+
+pub(crate) fn optimise_branch_w_iters<T: TreeSearchCost + Clone>(
+    cost: &T,
+    branch: &NodeIdx,
+    max_iters: Option<NonZeroU64>,
+) -> Result<SingleValOptResult> {
+    let start_blen = cost.tree().node(branch).blen;
+    let start_cost = cost.cost();
+    let bounded_start = start_blen.clamp(0.0, MAX_BLEN);
+    let (min, max) = if bounded_start == 0.0 {
+        (0.0, 1.0)
+    } else {
+        let lo = bounded_start * 0.1;
+        let hi = MAX_BLEN.min(bounded_start * 10.0).max(lo);
+        (lo, hi)
+    };
+
+    let primary = run_brent_on_bracket(cost, branch, min, max, bounded_start, max_iters)?;
+    if needs_bracket_rescue(start_cost, &primary, min, max) {
+        return rescue_branch_outside_local_bracket(
+            cost,
+            branch,
+            bounded_start,
+            start_cost,
+            primary,
+            max_iters,
+        );
+    }
+
+    Ok(primary)
 }
 
 pub(crate) struct SingleBranchOptimiser<C: TreeSearchCost> {
