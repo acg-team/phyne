@@ -17,7 +17,9 @@ use crate::Result;
 /// Options for whether to optimise the [`indel model`](TKFModel) parameters during the
 /// [`TKFIndelInf`] inference process.
 pub enum IndelInfParamOpt {
+    /// Optimise the indel model parameters during the inference process.
     Enabled,
+    /// Keep the indel model parameters fixed during the inference process.
     Disabled,
 }
 
@@ -94,6 +96,21 @@ where
     /// Creates a new [`TKFIndelInf`] with the given attributes.
     ///
     /// The `rng` is for reproducibility when breaking ties in the re-estimation dynamic programming process.
+    ///
+    /// # Example
+    /// ```
+    /// use phyne::optimisers::StopCondition;
+    /// use phyne::random::DefaultGenerator;
+    /// use phyne::tkf_model::{IndelInfParamOpt, TKF92IndelModel, TKFIndelInf};
+    ///
+    /// let inf = TKFIndelInf::new_with_attr(
+    ///     TKF92IndelModel::default(),
+    ///     StopCondition::epsilon(1e-4),
+    ///     IndelInfParamOpt::Disabled,
+    ///     DefaultGenerator::new(42),
+    /// )?;
+    /// # Ok::<(), phyne::Error>(())
+    /// ```
     pub fn new_with_attr(
         indel_model: T,
         stop_condition: StopCondition,
@@ -134,7 +151,10 @@ where
     T: TKFModel,
     AA: AncestralAlignment,
 {
+    /// The ancestral alignment with the inferred homology paths and the associated tree.
     pub phylo: PhyloInfo<AA>,
+    /// The TKF indel model that was used (and possibly optimised) during inference, see
+    /// [`IndelInfParamOpt`].
     pub model: T,
 }
 
@@ -155,6 +175,34 @@ impl<T: TKFModel, R: Rng + SeedableRng> TKFIndelInf<T, R> {
 
     /// Estimates the homology paths (ancestral gap/non-gap patterns) starting from an initial guess
     /// of the homology paths.
+    ///
+    /// # Example
+    /// ```
+    /// use phyne::alignment::{Alignment, AncestralAlignment, MASA, Sequences};
+    /// use phyne::tkf_model::{TKF92IndelModel, TKFIndelInf};
+    /// use phyne::{record_wo_desc as record, tree};
+    ///
+    /// # use phyne::Result;
+    /// # fn main() -> Result<()> {
+    /// let tree = tree!("((A:1.0,B:1.0)I:1.0,C:1.0)R;");
+    /// let phylo = MASA::from_aligned_with_ancestral(
+    ///     Sequences::new(vec![
+    ///         record!("A", b"A-GT"),
+    ///         record!("B", b"A-GT"),
+    ///         record!("C", b"NN--"),
+    ///         record!("I", b"NNNN"),
+    ///         record!("R", b"NN--"),
+    ///     ])?,
+    ///     tree,
+    /// )?;
+    /// let initial_ancestral_seqs = phylo.msa.ancestral_seqs().clone();
+    /// let inf = TKFIndelInf::<TKF92IndelModel>::default();
+    /// let result = inf.estimate_homology_paths_from_initial(phylo)?;
+    /// // optimised ancestral sequences differ from initial guess
+    /// assert_ne!(result.phylo.msa.ancestral_seqs(), &initial_ancestral_seqs);
+    ///
+    /// # Ok(()) }
+    /// ```
     pub fn estimate_homology_paths_from_initial<AA: AncestralAlignment>(
         &self,
         phylo: PhyloInfo<AA>,

@@ -1,7 +1,8 @@
 //! Simulation of ancestral alignments under a [`TKFModel`](crate::tkf_model::TKFModel).
 //!
 //! This module provides simulators that evolve sequences down a [`Tree`](`crate::tree::Tree`)
-//! according to the TKF indel model, optionally combined with a substitution model:
+//! according to the TKF indel model, optionally combined with a substitution model, using the
+//! [global fragments interpretation](`crate::tkf_model#global-fragmentation-interpretation`).
 //!
 //! - [`TKFIndelMSASimulator`] simulates only the indel process, producing an ancestral
 //!   alignment of [`GAP`](`crate::alphabets::GAP`)s and [`AMB_CHAR`](`crate::alphabets::AMB_CHAR`)s

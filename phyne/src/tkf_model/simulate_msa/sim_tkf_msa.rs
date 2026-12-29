@@ -14,7 +14,7 @@ use crate::{bug, record_wo_desc as record, Result};
 
 /// Simulates a full TKF process: first indels then substitutions.
 ///
-/// First [indel events](TKFIndelMSASimulator) are simulated to obtain an ancestral alignment
+/// First, [indel events](TKFIndelMSASimulator) are simulated to obtain an ancestral alignment
 /// that represents homology paths, then simulates [substitutions](`SubstitutionSimulator`) on them.
 /// Note, that the alignment might contain columns where the character goes extinct, i.e., all leaf
 /// sequences have a gap in that column. You may want to call

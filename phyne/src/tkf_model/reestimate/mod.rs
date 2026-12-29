@@ -263,6 +263,7 @@ where
         }
     }
 
+    /// Returns the ancestral alignment and tree stored in the underlying [`TKFIndelCost`].
     pub fn phylo(&self) -> &PhyloInfo<AA> {
         &self.cost.phylo
     }

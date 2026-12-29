@@ -771,7 +771,7 @@ fn simulate_alignment_matches_discarded_ancestral_alignment() {
     let msa_len = 20;
     let simulator = SubstitutionSimulator::new(model, tree, msa_len).unwrap();
 
-    // the default `simulate_alignment` must equal simulating a MASA and discarding ancestors
+    // the default `simulate_alignment` must equal simulating an MASA and discarding ancestors
     let seed = 123;
     let mut rng1 = DefaultGenerator::new(seed);
     let leaf_only: PhyloInfo<MSA> = simulator.simulate_alignment(&mut rng1);

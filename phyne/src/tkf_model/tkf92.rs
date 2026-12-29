@@ -63,6 +63,14 @@ enum TKF92SearchParameters {
 /// and [derived parameters](`TKF92SearchParameters`).
 const TKF92_INTERNAL_PARAM_COUNT: usize = 5;
 
+/// TKF92 indel model, where characters are grouped into fragments that are inserted and
+/// deleted together.
+///
+/// The model has three parameters: insertion rate `lambda`, deletion rate `mu`, and the
+/// fragment extension probability `r`, with `0 < lambda < mu` and `0 < r < 1`.
+/// The model integrates over all possible fragmentations consistent with the alignment.
+///
+/// See original paper: <https://doi.org/10.1007/BF00163848>
 #[derive(Clone, Debug, PartialEq)]
 pub struct TKF92IndelModel {
     params: Vec<f64>,
@@ -76,6 +84,17 @@ impl TKF92IndelModel {
     /// Creates a new TKF92 model given parameters: lambda, mu, r.
     /// Validates the parameters and returns an error if they are invalid:
     /// 0 < lambda < mu < infinity, 0 < r < 1.
+    ///
+    /// # Example
+    /// ```
+    /// use phyne::tkf_model::{TKF92IndelModel, TKFModel};
+    ///
+    /// let model = TKF92IndelModel::new(&[0.2, 0.5, 0.7])?;
+    /// assert_eq!(model.lambda(), 0.2);
+    /// assert_eq!(model.mu(), 0.5);
+    /// assert_eq!(model.r(), 0.7);
+    /// # Ok::<(), phyne::Error>(())
+    /// ```
     pub fn new(params: &[f64]) -> Result<Self> {
         valid_number_tkf_params("TKF92", "lambda, mu, r", params, TKF92_PARAM_COUNT)?;
         let lambda = params[usize::from(TKF92Parameters::Lambda)];
@@ -98,6 +117,7 @@ impl TKF92IndelModel {
         })
     }
 
+    /// Returns the fragment extension probability `r` of the model.
     pub fn r(&self) -> f64 {
         self.params[usize::from(TKF92SearchParameters::R)]
     }
@@ -165,6 +185,7 @@ impl TKFModel for TKF92IndelModel {
             + (block_len as f64) * self.ln_r
     }
 
+    /// Returns [`blocks_of_ancestral_alignment`].
     fn get_blocks<AA: AncestralAlignment>(&self, msa: &AA) -> Vec<usize> {
         blocks_of_ancestral_alignment(msa)
     }
