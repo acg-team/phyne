@@ -242,3 +242,75 @@ fn fix_iter() {
     assert_eq!(res.iterations, 8);
     assert_eq!(res.initial_cost, unopt_cost);
 }
+
+#[test]
+fn branch_opt_escapes_flat_large_start_bracket_jc69() {
+    // Reproduces issue #231: an internal branch initialised far in the flat saturation tail
+    // (b = 11.231, so [0.1*b, 10*b] = [1.1231, 112.31] misses the true MLE near ~0.2-0.5 and
+    // Brent's golden-section probe lands on the flat right tail near ~69.8).
+    let baseline_tree =
+        tree!("(((A:0.1,B:0.1)I1:0.3,(C:0.1,D:0.1)I2:0.2)R1:0.1,(E:0.15,F:0.15)I3:0.2)R0:0.0;");
+    let distorted_tree =
+        tree!("(((A:0.1,B:0.1)I1:11.231,(C:0.1,D:0.1)I2:0.2)R1:0.1,(E:0.15,F:0.15)I3:0.2)R0:0.0;");
+
+    let seqs = Sequences::new_unchecked(vec![
+        record!("A", b"ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"),
+        record!("B", b"ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGA"),
+        record!("C", b"ACGTTCGTACGTTCGTACGTTCGTACGTTCGTACGTTCGT"),
+        record!("D", b"ACGTTCGTACGTTCGTACGTTCGTACGTTCGTACGTTCGC"),
+        record!("E", b"TGCATGCATGCATGCATGCATGCATGCATGCATGCATGCA"),
+        record!("F", b"TGCATGCATGCATGCATGCATGCATGCATGCATGCATGCT"),
+    ]);
+
+    let model = SubstModel::<JC69>::default();
+    let ref_info = MSA::from_aligned(seqs.clone(), baseline_tree).unwrap();
+    let ref_opt = BranchOptimiser::new(SCB::new(model.clone(), ref_info).build().unwrap())
+        .run()
+        .unwrap();
+
+    let bad_info = MSA::from_aligned(seqs, distorted_tree).unwrap();
+    let bad_cost = SCB::new(model, bad_info).build().unwrap();
+    let init_i1 = bad_cost.tree().by_id("I1").blen;
+    assert_relative_eq!(init_i1, 11.231, epsilon = 1e-6);
+
+    let rescued_opt = BranchOptimiser::new(bad_cost).run().unwrap();
+    let final_i1 = rescued_opt.cost.tree().by_id("I1").blen;
+
+    // Must escape the 11.231 saturation plateau and match the reference MLE and log-likelihood
+    assert!(
+        final_i1 < 1.0,
+        "expected internal branch < 1.0, got {final_i1}"
+    );
+    assert_relative_eq!(rescued_opt.final_cost, ref_opt.final_cost, epsilon = 1e-3);
+    assert_relative_eq!(
+        final_i1,
+        ref_opt.cost.tree().by_id("I1").blen,
+        epsilon = 1e-2
+    );
+}
+
+#[test]
+fn branch_opt_escapes_tiny_start_below_optimum_in_single_sweep() {
+    // Complementary #231 case: branch starts orders of magnitude below the optimum (1e-6 vs ~0.4),
+    // so [0.1*start, 10*start] = [1e-7, 1e-5] hits its upper boundary on the first pass.
+    let tiny_tree = tree!("((A:1e-6,B:0.2)I1:0.2,(C:0.2,D:0.2)I2:0.2)R0:0.0;");
+    let seqs = Sequences::new_unchecked(vec![
+        record!("A", b"TTTTTTTTTTCCCCCCCCCCAAAAAAAAAAGGGGGGGGGG"),
+        record!("B", b"ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"),
+        record!("C", b"ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGA"),
+        record!("D", b"ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGG"),
+    ]);
+    let info = MSA::from_aligned(seqs, tiny_tree).unwrap();
+    let cost = SCB::new(SubstModel::<JC69>::default(), info)
+        .build()
+        .unwrap();
+    let leaf_a_idx = cost.tree().by_id("A").idx;
+
+    let single = crate::optimisers::blen_optimiser::optimise_branch(&cost, &leaf_a_idx).unwrap();
+    assert!(
+        single.value > 0.1,
+        "expected single branch optimisation to jump above 0.1, got {}",
+        single.value
+    );
+    assert!(single.final_cost > cost.cost());
+}
