@@ -112,16 +112,18 @@ pub(crate) fn optimise_branch<T: TreeSearchCost + Clone>(
     optimise_branch_w_iters(cost, branch, None)
 }
 
-/// Logarithmic probe ladder of biologically plausible branch lengths used to locate an
-/// informative bracket when the initial local `[0.1 * start, 10 * start]` Brent search either
-/// stalls on a flat likelihood tail or hits its bracket boundary.
+/// Logarithmic probe ladder of strictly positive branch lengths used to locate an informative
+/// bracket when an extreme starting branch length (`>= 1.0` in a flat saturation tail or `<= 1e-4`
+/// pinned at its upper local bound) prevents the local `[0.1 * start, 10 * start]` Brent pass from
+/// reaching the maximum-likelihood basin. Strictly positive entries avoid `-inf` indel likelihoods
+/// at zero branch length in models such as TKF92.
 const RESCUE_BLEN_GRID: &[f64] = &[
-    0.0, 1e-5, 1e-4, 1e-3, 1e-2, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0,
+    1e-5, 1e-4, 1e-3, 1e-2, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0,
 ];
 
 /// Runs Brent's 1D search on `[min, max]` starting from `init_param`, scaling the absolute
-/// tolerance with the bracket width on narrow brackets so short branches do not terminate on
-/// iteration 0 under `argmin`'s `1e-5` default tolerance.
+/// tolerance down only on very narrow brackets (`width < 1e-3`) where `argmin`'s `1e-5` default
+/// tolerance would otherwise terminate before exploring the bracket.
 fn run_brent_on_bracket<T: TreeSearchCost + Clone>(
     cost: &T,
     branch: &NodeIdx,
@@ -135,8 +137,12 @@ fn run_brent_on_bracket<T: TreeSearchCost + Clone>(
         branch: *branch,
     };
     let width = (max - min).max(0.0);
-    let abs_tol = (1e-4 * width).clamp(1e-12, 1e-5);
-    let gss = BrentOpt::new(min, max).set_tolerance(f64::EPSILON.sqrt(), abs_tol);
+    let gss = if width < 1e-3 {
+        let abs_tol = (1e-4 * width).max(1e-12);
+        BrentOpt::new(min, max).set_tolerance(f64::EPSILON.sqrt(), abs_tol)
+    } else {
+        BrentOpt::new(min, max)
+    };
     let clamped_start = init_param.clamp(min, max);
 
     let res = match max_iters {
@@ -167,17 +173,25 @@ fn eval_branch_cost<T: TreeSearchCost + Clone>(
     probe_cost.cost()
 }
 
-/// Returns `true` when the primary Brent result failed to improve over `start_cost` (e.g. trapped
-/// on a flat large-branch plateau) or landed against a movable `[min, max]` bracket boundary.
-fn needs_bracket_rescue(start_cost: f64, primary: &SingleValOptResult, min: f64, max: f64) -> bool {
+/// Returns `true` when `bounded_start` lies in an extreme regime where the local `[0.1x, 10x]`
+/// Brent bracket cannot reach the MLE basin: either a long branch (`>= 1.0`) whose `10x` upper
+/// bound places Brent's golden-section probe on a flat saturation plateau, or a tiny branch
+/// (`<= 1e-4`) that hit its movable upper bracket boundary.
+fn needs_bracket_rescue(
+    bounded_start: f64,
+    start_cost: f64,
+    primary: &SingleValOptResult,
+    min: f64,
+    max: f64,
+) -> bool {
+    let stalled_on_large_tail = bounded_start >= 1.0 && primary.final_cost <= start_cost;
     let width = max - min;
-    let boundary_tol = 1e-3 * width;
-    let hit_lower = min > 0.0 && (primary.value - min) <= boundary_tol;
-    let hit_upper = max < MAX_BLEN && (max - primary.value) <= boundary_tol;
-    primary.final_cost <= start_cost || hit_lower || hit_upper
+    let hit_tiny_upper =
+        bounded_start <= 1e-4 && max < MAX_BLEN && (max - primary.value) <= 1e-3 * width;
+    stalled_on_large_tail || hit_tiny_upper
 }
 
-/// Probes a logarithmic grid across `[0.0, MAX_BLEN]` to locate the highest-likelihood basin and
+/// Probes a logarithmic grid of positive branch lengths to locate the highest-likelihood basin and
 /// refines it with Brent's method when an exterior basin improves over `best_so_far`.
 fn rescue_branch_outside_local_bracket<T: TreeSearchCost + Clone>(
     cost: &T,
@@ -192,7 +206,9 @@ fn rescue_branch_outside_local_bracket<T: TreeSearchCost + Clone>(
         .copied()
         .filter(|&x| x <= MAX_BLEN)
         .collect();
-    candidates.push(start_blen.clamp(0.0, MAX_BLEN));
+    if start_blen > 0.0 {
+        candidates.push(start_blen.min(MAX_BLEN));
+    }
     candidates.sort_by(f64::total_cmp);
     candidates.dedup_by(|a, b| (*a - *b).abs() <= 1e-12);
 
@@ -223,16 +239,8 @@ fn rescue_branch_outside_local_bracket<T: TreeSearchCost + Clone>(
     // Only run a second Brent pass if the coarse grid located a strictly better basin than both
     // the starting point and the primary Brent pass.
     if best_grid_cost > baseline_cost {
-        let lo = if best_grid_idx == 0 {
-            candidates[0]
-        } else {
-            candidates[best_grid_idx - 1]
-        };
-        let hi = if best_grid_idx + 1 >= candidates.len() {
-            candidates[candidates.len() - 1]
-        } else {
-            candidates[best_grid_idx + 1]
-        };
+        let lo = candidates[best_grid_idx.saturating_sub(1)];
+        let hi = candidates[(best_grid_idx + 1).min(candidates.len() - 1)];
         if hi > lo {
             let refined =
                 run_brent_on_bracket(cost, branch, lo, hi, candidates[best_grid_idx], max_iters)?;
@@ -262,7 +270,7 @@ pub(crate) fn optimise_branch_w_iters<T: TreeSearchCost + Clone>(
     };
 
     let primary = run_brent_on_bracket(cost, branch, min, max, bounded_start, max_iters)?;
-    if needs_bracket_rescue(start_cost, &primary, min, max) {
+    if needs_bracket_rescue(bounded_start, start_cost, &primary, min, max) {
         return rescue_branch_outside_local_bracket(
             cost,
             branch,
