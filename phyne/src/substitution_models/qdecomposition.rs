@@ -29,10 +29,18 @@ impl Decomposition {
         let mut scaled_left = self.left.clone();
 
         for (k, &lambda) in self.eigenvalues.iter().enumerate() {
-            scaled_left.column_mut(k).scale_mut((lambda * time).exp());
+            scaled_left
+                .column_mut(k)
+                .scale_mut((lambda * time).exp_m1());
         }
 
-        scaled_left * &self.right
+        let mut p = scaled_left * &self.right;
+
+        for i in 0..p.nrows() {
+            p[(i, i)] += 1.0;
+        }
+
+        p
     }
 }
 

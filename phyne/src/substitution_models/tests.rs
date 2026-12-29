@@ -1565,7 +1565,16 @@ fn compare_p_to_decomposition() {
 
 #[cfg(test)]
 fn p_matrix_is_valid_template<Q: QMatrix>(model: SubstModel<Q>) {
-    for time in [1e-8, 0.05, 1.0, 1000.0, crate::MAX_BLEN] {
+    for time in [
+        f64::EPSILON,
+        1e-8,
+        0.05,
+        1.0,
+        1000.0,
+        crate::MAX_BLEN,
+        f64::MAX,
+        f64::INFINITY,
+    ] {
         let p = model.p(time);
         assert_eq!(p.shape(), model.q().shape());
 
