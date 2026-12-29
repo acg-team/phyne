@@ -1115,6 +1115,10 @@ fn blocks_for_maps<'a, I: Iterator<Item = &'a Mapping>>(maps: I) -> Vec<usize> {
 /// assert_eq!(blocks_of_ancestral_alignment(&phylo.msa), vec![1, 2, 3, 5]);
 /// # Ok(()) }
 /// ```
+///
+/// # See
+/// * [`blocks_of_alignment`]
+/// * [`block_borders_enforced_by_ancestral_seqs`]
 pub fn blocks_of_ancestral_alignment<AA: AncestralAlignment>(msa: &AA) -> Vec<usize> {
     blocks_for_maps(
         msa.ancestral_maps()
@@ -1147,6 +1151,10 @@ pub fn blocks_of_ancestral_alignment<AA: AncestralAlignment>(msa: &AA) -> Vec<us
 /// assert_eq!(blocks_of_alignment(&phylo.msa), vec![1, 3, 5]);
 /// # Ok(()) }
 /// ```
+///
+/// # See
+/// * [`blocks_of_ancestral_alignment`]
+/// * [`block_borders_enforced_by_ancestral_seqs`]
 pub fn blocks_of_alignment<A: Alignment>(msa: &A) -> Vec<usize> {
     blocks_for_maps(msa.leaf_maps().values())
 }

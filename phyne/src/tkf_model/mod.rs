@@ -8,7 +8,7 @@
 //! probability of the leaf sequence alignment and the ancestral indel events, given the tree
 //! and model parameters, is used as the objective function.
 //! Such an indel history is represented by an [ancestral alignment](`AncestralAlignment`), for
-//! example a [`MASA`](`crate::alignment::MASA`).
+//! example an [`MASA`](`crate::alignment::MASA`).
 //! As a consequence, the indel events are co-estimated during [tree inference](`crate::optimisers::TreeSearchCost`).
 //! Note that this module uses the [global fragments interpretation](`crate::tkf_model#global-fragmentation-interpretation`).
 //!
@@ -18,14 +18,14 @@
 //! - [`TKFCost`] and [`TKFCostBuilder`] to combine a TKF indel model with a substitution
 //!   model, yielding the full likelihood of an ancestral alignment under both processes.
 //! - [`EdgeSeqsReestimator`] to re-estimate the ancestral gap/non-gap patterns
-//!   (the indel points) under the maximum likelihood criterion.
+//!   (the indel history) under the maximum likelihood criterion.
 //! - [`TKFIndelInf`] to infer the homology paths (ancestral gap/non-gap patterns) from
 //!   an alignment of leaf sequences, optionally optimising the indel model parameters.
 //! - The [`simulate_msa`] module to simulate ancestral alignments under the TKF models.
 //!
 //! # Global Fragmentation Interpretation
 //!
-//! The TKF models which are originally described on a pair of sequences can be extended to multiple
+//! The TKF models, which are originally described on a pair of sequences, can be extended to multiple
 //! sequences and a tree that relates them. Models that use unbreakable and non-overlapping
 //! fragments (like TKF92) can be interpreted in two ways: either the
 //! fragments are local to each edge (see upcoming transducer implementation <https://github.com/acg-team/phyne/issues/242>),
@@ -93,11 +93,11 @@ pub mod indel_inf;
 #[doc(inline)]
 pub use indel_inf::*;
 
-/// Combined cost of a [`TKFModel`] and a substitution model for an
+/// Combined cost of a [`TKFModel`] and a [`SubstModel`] for an
 /// [ancestral alignment](`AncestralAlignment`) and a [tree](`Tree`).
 ///
 /// The cost is the sum of the [`TKFIndelCost`] (indel process) and the
-/// `SubstitutionCost` (substitution process). The indel cost requires an ancestral alignment
+/// [`SubstitutionCost`] (substitution process). The indel cost requires an ancestral alignment
 /// representing the indel history, while the substitution cost marginalizes over the ancestral
 /// sequences.
 ///
