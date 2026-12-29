@@ -566,7 +566,7 @@ impl<Q: QMatrix, M: Alignment> PIPCost<Q, M> {
     fn survival_insertion_weight(lambda: f64, mu: f64, b: f64) -> f64 {
         // A function equal to old
         // nu * insertion_probability(tree_length, b, mu) * survival_probability(mu, b)
-        lambda / mu * (1.0 - (-b * mu).exp())
+        lambda / mu * -(-b * mu).exp_m1()
     }
 }
 
